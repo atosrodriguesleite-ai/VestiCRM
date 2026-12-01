@@ -24,6 +24,11 @@ import { brl } from "@/lib/format";
 import { copiarTexto } from "@/lib/copiar";
 import { nomeProvisorio } from "@/lib/nome-provisorio";
 import { normalizarPrazoDias } from "@/lib/envios/painel";
+import {
+  complementoDaEtiqueta,
+  observacaoDaEtiqueta,
+  OBSERVACAO_MAX,
+} from "@/lib/envios/etiqueta-texto";
 
 /**
  * Painel de Envio do pedido (módulo Envios / Melhor Envio):
@@ -84,6 +89,7 @@ export function EnvioFrete({
   initialShipping,
   jaEnviadoEm,
   compradoraContribuinte,
+  complementoDaCliente,
 }: {
   orderId: string;
   customerName: string;
@@ -95,6 +101,9 @@ export function EnvioFrete({
   jaEnviadoEm?: string | null;
   /** RN-111: empresa com inscrição estadual — o DANFE simplificado avisa */
   compradoraContribuinte?: boolean;
+  /** complemento do endereço da ficha: a etiqueta tem teto curto, e o
+   *  completo nasce na observação para a transportadora */
+  complementoDaCliente?: string | null;
 }) {
   const router = useRouter();
   const [ship, setShip] = useState<Ship>(initialShipping);
@@ -131,6 +140,13 @@ export function EnvioFrete({
     "cotar" | "comprar" | "cancelar" | "rastreio" | "etiqueta" | "enviar" | null
   >(null);
   const [erro, setErro] = useState("");
+  const complementoEtiqueta = complementoDaEtiqueta(complementoDaCliente);
+  // a observação nasce com o complemento completo quando ele não cabe na
+  // etiqueta; acompanha a ficha (endereço corrigido + refresh) enquanto a
+  // pessoa não mexeu no campo
+  const sugerida = observacaoDaEtiqueta(undefined, complementoDaCliente);
+  const [observacaoDigitada, setObservacao] = useState<string | null>(null);
+  const observacao = observacaoDigitada ?? sugerida;
   const [copied, setCopied] = useState<"code" | "link" | "msg" | null>(null);
   const [enviado, setEnviado] = useState(false);
   const [linkRastreio, setLinkRastreio] = useState<string | null>(null);
@@ -329,6 +345,8 @@ export function EnvioFrete({
       ...(volsCotados ? { volumes: volsCotados } : {}),
       ...(seguroCotado != null ? { seguroValor: seguroCotado } : {}),
       ...(semNota ? { semNota: true } : {}),
+      // vai SEMPRE, vazia inclusive: apagar a sugestão é decidir não mandar
+      observacao: observacao.trim(),
     });
     setBusy(null);
     if (!ok) {
@@ -857,6 +875,28 @@ export function EnvioFrete({
               Nenhuma transportadora cotou este envio. Veja o motivo de cada uma
               acima.
             </p>
+          )}
+          {canBuy && quotes.length > 0 && (
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-gray-600" htmlFor="obs-transportadora">
+                Observações para a transportadora
+              </label>
+              <input
+                id="obs-transportadora"
+                value={observacao}
+                maxLength={OBSERVACAO_MAX}
+                onChange={(e) => setObservacao(e.target.value)}
+                placeholder="Ex.: portão de garagem, ao lado da padaria"
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm"
+              />
+              {complementoEtiqueta.encurtado && (
+                <p className="text-[11px] text-gray-500">
+                  O complemento é longo para a etiqueta (até 20 letras): vai sair
+                  como <b>“{complementoEtiqueta.texto}”</b>, e o completo vai aqui
+                  na observação.
+                </p>
+              )}
+            </div>
           )}
           <div className="flex items-center gap-2 pt-1">
             {canBuy && quotes.length > 0 ? (

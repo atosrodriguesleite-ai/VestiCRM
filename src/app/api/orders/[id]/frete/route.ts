@@ -5,7 +5,7 @@ import { requireUser, AuthError, type SessionUser } from "@/lib/auth";
 import { isManagerUp, orderScope } from "@/lib/scope";
 import { orderNumber } from "@/lib/orders";
 import { dadosDeEnvio, nomeParaDocumentos } from "@/lib/dados-envio";
-import { consultarNfe } from "@/lib/bling";
+import { abrirXmlDaConsulta, baixarXmlDaNfe, consultarNfe } from "@/lib/bling";
 import {
   meCalculate,
   meBuyShipment,
@@ -134,6 +134,10 @@ const postSchema = z.object({
   // É informação, não trava: número torto vira "sem prazo"
   // (`normalizarPrazoDias`), NUNCA recusa a compra da etiqueta.
   prazoDias: z.number().optional(),
+  // "Observações para a transportadora" (portão, ponto de referência). Vazia
+  // e com o complemento encurtado, vai o complemento completo — a régua
+  // `observacaoDaEtiqueta` corta no teto.
+  observacao: z.string().max(500).optional(),
 });
 
 export async function POST(
@@ -268,6 +272,9 @@ export async function POST(
       // em "atualizar" aqui — e aí a etiqueta sairia apontando para uma nota
       // morta, com o dinheiro da carteira já debitado e sem volta.
       let chaveNfe: string | null = null;
+      // o link do XML que a MESMA consulta devolve: segunda fonte, se a
+      // transportadora exigir o arquivo e o documento do Bling falhar
+      let xmlDaConsulta: string | null = null;
       const temNota = Boolean(
         order.nfeStatus === "AUTORIZADA" && order.nfeKey && order.nfeBlingId
       );
@@ -307,6 +314,7 @@ export async function POST(
           );
         }
         chaveNfe = nota.chave ?? order.nfeKey;
+        xmlDaConsulta = nota.xml ?? null;
       }
 
       // SEGURO PRESO À COTAÇÃO ACEITA: a tela manda o valor da última
@@ -374,6 +382,18 @@ export async function POST(
         // → declaração de conteúdo, como sempre. A loja não escolhe nada: o
         // que manda é a nota existir de verdade, agora.
         nfeKey: chaveNfe,
+        observacao: parsed.data.observacao,
+        // só é chamada se a transportadora recusar pedindo o ARQUIVO XML da
+        // nota (a Azul, em envio comercial): o XML autorizado vem do Bling
+        // (as duas fontes do DANFE simplificado, RN-111)
+        buscarXmlDaNota: async (chave) => {
+          const doc = await baixarXmlDaNfe(user.companyId, chave);
+          if (doc.ok) return doc;
+          const daConsulta = await abrirXmlDaConsulta(xmlDaConsulta).catch(() => null);
+          return daConsulta && daConsulta.includes(chave)
+            ? { ok: true as const, xml: daConsulta }
+            : { ok: false as const, error: doc.error };
+        },
       });
       if (!r.ok) return NextResponse.json({ error: r.error }, { status: 502 });
 
@@ -462,7 +482,7 @@ export async function POST(
         data: {
           orderId: order.id,
           type: "ENVIO",
-          description: `Etiqueta comprada por ${user.name} — ${parsed.data.carrier ?? ""} ${parsed.data.service ?? ""} (R$ ${r.price.toFixed(2).replace(".", ",")}, ${pesoKg} kg) via Melhor Envio — ${r.nfeKey ? `com NF-e ${r.nfeKey}` : "com declaração de conteúdo"}`,
+          description: `Etiqueta comprada por ${user.name} — ${parsed.data.carrier ?? ""} ${parsed.data.service ?? ""} (R$ ${r.price.toFixed(2).replace(".", ",")}, ${pesoKg} kg) via Melhor Envio — ${r.nfeKey ? `com NF-e ${r.nfeKey}${r.xmlAnexado ? " (XML da nota anexado, a transportadora exigiu)" : ""}` : "com declaração de conteúdo"}${r.observacao ? ` — observação para a transportadora: "${r.observacao}"` : ""}`,
           userId: user.id,
         },
       });

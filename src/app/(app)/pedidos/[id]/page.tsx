@@ -847,6 +847,7 @@ export default async function OrderDetailPage({
               canBuy={isManagerUp(user)}
               isCancelled={order.status === "CANCELADO"}
               compradoraContribuinte={compradoraContribuinte}
+              complementoDaCliente={order.customer.complement}
               // "você já mandou o link em ..." — sem isso duas pessoas mandam
               // de novo, porque o "Enviado!" some em 4 segundos
               jaEnviadoEm={(() => {

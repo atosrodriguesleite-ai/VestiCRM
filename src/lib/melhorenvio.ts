@@ -4,6 +4,11 @@ import { encryptSecret, decryptSecret } from "./crypto";
 import { signState, verifyState } from "./nuvemshop"; // state assinado (HMAC)
 import { appBaseUrl } from "./comm/evolution";
 import { telefoneNacional } from "./format";
+import {
+  complementoDaEtiqueta,
+  observacaoDaEtiqueta,
+  recusaPedeXmlDaNota,
+} from "./envios/etiqueta-texto";
 // tipos compartilhados com as TELAS moram fora daqui (ver melhorenvio-tipos.ts)
 import type { VolumePacote, MeQuote, MeRecusa } from "./melhorenvio-tipos";
 export type { VolumePacote, MeQuote, MeRecusa };
@@ -587,7 +592,9 @@ export function pessoaME(e: Endereco) {
     ...(cnpj.length === 14 && ie ? { state_register: ie } : {}),
     address: e.street,
     number: e.number || "S/N",
-    complement: e.complement || undefined,
+    // teto curto do complemento na etiqueta (Correios: 20) — o completo vai
+    // na observação para a transportadora (`observacaoDaEtiqueta`)
+    complement: complementoDaEtiqueta(e.complement).texto || undefined,
     district: e.district || undefined,
     city: e.city,
     state_abbr: e.state,
@@ -601,16 +608,23 @@ export function pessoaME(e: Endereco) {
  * etiqueta) ou com declaração de conteúdo. Separado em função pura porque é
  * a decisão fiscal do envio — tem que dar para conferir sem chamar a API.
  */
-export function opcoesFiscaisME(nfeKey: string | null | undefined): {
+export function opcoesFiscaisME(
+  nfeKey: string | null | undefined,
+  xmlDaNota?: string | null
+): {
   non_commercial: boolean;
-  invoice?: { key: string };
+  invoice?: { key: string; xml_content?: string };
 } {
   // chave torta derrubaria a COMPRA inteira; nesse caso é melhor a etiqueta
   // sair com declaração de conteúdo do que a loja ficar sem etiqueta
   const chave = limparChaveNfe(nfeKey);
-  return chave
-    ? { non_commercial: false, invoice: { key: chave } }
-    : { non_commercial: true };
+  // O XML da nota só vai quando a transportadora o EXIGE (a Azul não aceita
+  // só a chave): `options.invoice.xml_content`, o conteúdo do XML autorizado
+  if (!chave) return { non_commercial: true };
+  return {
+    non_commercial: false,
+    invoice: xmlDaNota ? { key: chave, xml_content: xmlDaNota } : { key: chave },
+  };
 }
 
 /**
@@ -635,6 +649,14 @@ export async function meBuyShipment(input: {
   orderLabel: string; // ex.: "Pedido #123" (aparece na sua conta ME)
   /** Chave de acesso da NF-e (44 dígitos). Com ela a etiqueta sai COM nota. */
   nfeKey?: string | null;
+  /** Observação para a transportadora (digitada na tela). Vazia + complemento
+   *  encurtado = vai o complemento completo (`observacaoDaEtiqueta`). */
+  observacao?: string | null;
+  /** Busca o XML autorizado da nota — chamada SÓ quando a transportadora
+   *  recusa pedindo o arquivo. Sem ela, a recusa volta explicada. */
+  buscarXmlDaNota?: (
+    chave: string
+  ) => Promise<{ ok: true; xml: string } | { ok: false; error: string }>;
 }): Promise<
   | {
       ok: true;
@@ -644,6 +666,10 @@ export async function meBuyShipment(input: {
       tracking: string | null;
       /** chave da NF-e que foi de fato usada (null = declaração de conteúdo) */
       nfeKey: string | null;
+      /** o XML da nota foi anexado (a transportadora o exigiu) */
+      xmlAnexado?: boolean;
+      /** a observação que foi para a transportadora ("" = nenhuma) */
+      observacao?: string;
       /** pago (saldo debitado) mas a etiqueta ainda não gerou — precisa retomar */
       pendente?: boolean;
       aviso?: string;
@@ -656,13 +682,10 @@ export async function meBuyShipment(input: {
   if (!conn) return { ok: false, error: "Melhor Envio não conectado." };
   const fiscal = opcoesFiscaisME(input.nfeKey);
   const chave = fiscal.invoice?.key ?? null;
+  const observacao = observacaoDaEtiqueta(input.observacao, input.to.complement);
 
   // 1) carrinho
-  const cart = await meApi<{ id?: string; price?: string | number }>(
-    input.companyId,
-    "POST",
-    "/me/cart",
-    {
+  const montarCarrinho = (fiscalDoEnvio: ReturnType<typeof opcoesFiscaisME>) => ({
       service: input.serviceId,
       from: pessoaME(input.from),
       to: pessoaME(input.to),
@@ -686,11 +709,56 @@ export async function meBuyShipment(input: {
         // conteúdo". Com a chave da NF-e a gente inverte e manda a nota: a
         // etiqueta sai com a chave de acesso e a loja não preenche papel
         // nenhum. Sem chave, segue como sempre foi.
-        ...fiscal,
+        ...fiscalDoEnvio,
+        // "Observações para a transportadora": o campo de anotação que a API
+        // documenta (`reminder`, sai impresso junto da etiqueta)
+        ...(observacao ? { reminder: observacao } : {}),
         tags: [{ tag: input.orderLabel, url: null }],
       },
+  });
+  const pedirCarrinho = (fiscalDoEnvio: ReturnType<typeof opcoesFiscaisME>) =>
+    meApi<{ id?: string; price?: string | number }>(
+      input.companyId,
+      "POST",
+      "/me/cart",
+      montarCarrinho(fiscalDoEnvio)
+    );
+  let cart = await pedirCarrinho(fiscal);
+  let xmlAnexado = false;
+
+  // A transportadora que exige o ARQUIVO XML da nota (a Azul, em envio
+  // comercial) recusa só a chave. O carrinho recusado não criou nada (nada
+  // foi cobrado), então buscamos o XML autorizado no Bling e pedimos de novo
+  // — uma vez só. Sem conseguir o XML, a recusa volta dizendo o caminho.
+  if (!cart.ok && chave && recusaPedeXmlDaNota(meErro(cart.data, cart.status))) {
+    const recusa = meErro(cart.data, cart.status);
+    const caminho =
+      "Escolha outra transportadora (os Correios aceitam só a chave da nota) ou tente de novo em instantes — nada foi cobrado.";
+    if (!input.buscarXmlDaNota)
+      return {
+        ok: false,
+        error: `Esta transportadora exige o arquivo XML da nota fiscal, e não deu para anexá-lo daqui. ${caminho}`,
+      };
+    const xml = await input.buscarXmlDaNota(chave).catch((e: unknown) => ({
+      ok: false as const,
+      error: e instanceof Error ? e.message : String(e),
+    }));
+    if (!xml.ok)
+      return {
+        ok: false,
+        error: `Esta transportadora exige o arquivo XML da nota fiscal, e o Bling não o entregou agora (${xml.error}). ${caminho}`,
+      };
+    cart = await pedirCarrinho(opcoesFiscaisME(chave, xml.xml));
+    if (!cart.ok || !cart.data?.id) {
+      // a SEGUNDA resposta é a que diz o que houve com o XML enviado
+      const msg = meErro(cart.data, cart.status);
+      return {
+        ok: false,
+        error: `Mandamos o XML da nota junto e a transportadora recusou de novo: ${msg}${msg === recusa ? "" : ` (primeira recusa: ${recusa})`}. ${caminho}`,
+      };
     }
-  );
+    xmlAnexado = true;
+  }
   if (!cart.ok || !cart.data?.id) {
     const msg = meErro(cart.data, cart.status);
     // Chave BEM FORMADA que o ME recusa (CNPJ da nota diferente do remetente
@@ -747,6 +815,8 @@ export async function meBuyShipment(input: {
       labelUrl: null,
       tracking: null,
       nfeKey: chave ?? null,
+      xmlAnexado,
+      observacao,
       aviso:
         "A etiqueta foi paga mas ainda não gerou. O valor não se perdeu — clique em 'Gerar etiqueta' de novo em instantes (não compre outra).",
     };
@@ -767,6 +837,8 @@ export async function meBuyShipment(input: {
     labelUrl: printR.data?.url ?? null,
     tracking: trackR?.tracking ?? null,
     nfeKey: chave ?? null,
+    xmlAnexado,
+    observacao,
   };
 }
 

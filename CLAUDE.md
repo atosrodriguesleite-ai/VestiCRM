@@ -5328,6 +5328,30 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   etiqueta COM a NF-e (chave de acesso); sem nota, sai com declaração de
   conteúdo (`/declaracao/[id]`). A chave é conferida no Bling ANTES de debitar
   o saldo, e a chave usada fica na própria etiqueta (`Shipping.nfeKey`).
+  **Transportadora que exige o ARQUIVO XML da nota** (relato do dono,
+  01/12/2026: a Azul recusou com *"Anexar arquivo XML da nota fiscal é
+  obrigatória para esta transportadora em envios comerciais"*, e a tela
+  mandava conferir o CNPJ, que não tinha nada a ver): o carrinho recusado não
+  cria nada, então o sistema busca o XML autorizado no Bling
+  (`baixarXmlDaNfe`, RN-111) e pede de novo UMA vez com
+  `options.invoice.xml_content` (o campo que a documentação da API dá para a
+  Azul). Sem XML do Bling, ou recusada de novo, a frase diz o que houve e o
+  caminho (outra transportadora — os Correios aceitam só a chave), nunca o
+  conselho do CNPJ; nada é cobrado. **Complemento e observação**
+  (`lib/envios/etiqueta-texto.ts`, mesmo relato: complemento de 30 letras
+  voltou com "Reduza o número de caracteres"): o complemento da etiqueta sai
+  com até **20** caracteres (o teto dos Correios), cortado na palavra, e a
+  tela de compra ganhou **"Observações para a transportadora"**, que nasce
+  com o complemento COMPLETO quando ele foi encurtado (a digitada manda, até
+  100 — apagada é decisão de não mandar nada), e vai em `options.reminder`.
+  O XML vem do documento do Bling e, se ele falhar, do link da MESMA
+  consulta que confirmou a nota (as duas fontes da RN-111); recusada de novo
+  com o XML, a tela mostra a SEGUNDA resposta (é ela que diz o que houve com
+  o arquivo). O histórico do pedido registra o XML anexado e a observação. **Limites ditos**: a documentação do
+  Melhor Envio não estava acessível daqui — o formato exato do `xml_content`
+  (o XML como texto) e onde o `reminder` aparece impresso foram lidos em
+  resumos de busca, não testados contra a API de verdade; a primeira compra
+  é a prova, e a recusa volta inteira na tela.
   **RN-054 · A NATUREZA DE OPERAÇÃO DA NOTA SEGUE O DOCUMENTO DA CLIENTE**
   (`lib/nfe-natureza.ts`, 11/09/2026): relato do dono ao montar a integração do Bling — a natureza
   padrão da conta dele é *"Venda de mercadoria a não contribuinte"* e o
