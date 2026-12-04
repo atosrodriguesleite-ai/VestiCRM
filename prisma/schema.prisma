@@ -1056,6 +1056,9 @@ model Message {
   mediaNextTryAt DateTime?
 
   @@index([conversationId, createdAt])
+  // RN-114: apagar mensagem solta quem respondia a ela (SET NULL) — sem
+  // este índice, cada mensagem apagada varria a tabela inteira
+  @@index([replyToId])
   // sync incremental da inbox: "o que mudou nesta conversa desde X"
   @@index([conversationId, updatedAt])
   // BUSCA POR PALAVRA (lupa da Central): existe também o índice de texto
@@ -2194,6 +2197,8 @@ model Order {
   @@index([companyId, updatedAt])
   // RN-063: pedidos de UMA cliente (selo da Central, ficha, transferência)
   @@index([companyId, customerId])
+  // RN-114: apagar conversa solta o vínculo dos pedidos dela (SET NULL)
+  @@index([conversationId])
 }
 
 model OrderItem {

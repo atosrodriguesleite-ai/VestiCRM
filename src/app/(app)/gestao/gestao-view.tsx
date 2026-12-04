@@ -17,9 +17,11 @@ import {
   Clock,
   ShieldAlert,
   WifiOff,
+  MessageSquareOff,
 } from "lucide-react";
 import { Card } from "@/components/ui";
 import { ContatosDosLeads } from "./contatos-leads";
+import { ApagarConversas } from "./apagar-conversas";
 import { brl, dateShort, dateFull, timeShort } from "@/lib/format";
 import { casaTexto } from "@/lib/busca";
 import {
@@ -245,6 +247,8 @@ export function GestaoView({
   const [excluindo, setExcluindo] = useState<LojaGestao | null>(null);
   const [confirmacao, setConfirmacao] = useState("");
   const [erroExcluir, setErroExcluir] = useState("");
+  // apagar só as CONVERSAS da loja (RN-114) — a loja e o resto ficam
+  const [limpando, setLimpando] = useState<LojaGestao | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [salvandoId, setSalvandoId] = useState<string | null>(null);
   const [acessandoId, setAcessandoId] = useState<string | null>(null);
@@ -631,6 +635,13 @@ export function GestaoView({
                     >
                       <ExternalLink className="size-3.5" />
                       {acessandoId === l.id ? "Entrando…" : "Acessar"}
+                    </button>
+                    <button
+                      onClick={() => setLimpando(l)}
+                      title="Apagar as conversas do WhatsApp desta loja"
+                      className="rounded-lg border border-slate-200 p-2 text-slate-400 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <MessageSquareOff className="size-3.5" />
                     </button>
                     <button
                       onClick={() => {
@@ -1043,6 +1054,17 @@ export function GestaoView({
             )}
           </Card>
         </div>
+      )}
+
+      {limpando && (
+        <ApagarConversas
+          key={limpando.id}
+          loja={limpando}
+          aoFechar={() => {
+            setLimpando(null);
+            router.refresh();
+          }}
+        />
       )}
 
       {/* ---------------- EXCLUIR LOJA (dupla confirmação) ---------------- */}

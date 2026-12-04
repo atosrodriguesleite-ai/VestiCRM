@@ -5604,6 +5604,56 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   anexo de qualquer tipo, com validade, seguem inteiros na tela do ADMIN.
 - **Super Admin**: painel Lojas (provisionar, cobrança, uso, suspender,
   impersonar), diagnóstico de fotos; loja demo "Bella Moda".
+  **RN-114 · APAGAR AS CONVERSAS DE UMA LOJA É ATO DO SUPER ADMIN, EM
+  ETAPAS, E SÓ LEVA CONVERSA E MENSAGEM** (`lib/comm/apagar-conversas.ts`,
+  rota `/api/companies/apagar-conversas`, botão na Gestão ao lado do excluir
+  loja, `gestao/apagar-conversas.tsx`, 04/12/2026): pedido da Entre Linhas —
+  a loja ia conectar o WhatsApp pela primeira vez e a Central já tinha 1.744
+  conversas abertas, todas nascidas dos pedidos do catálogo (RN-049: por
+  trás tudo nasce). Oferecido encerrar em lote (nada se perde); a dona quis
+  **apagar e começar do zero**, sabendo que não tem volta. Então: (1) **sai
+  só conversa e mensagem** (texto, mídia, reação — cascata do banco);
+  **ficam** clientes, pedidos (só perdem o vínculo, `Order.conversationId`
+  vira nulo), carteira, funil, tarefas, financeiro e a Central de
+  Comunicação; o aviso do sino que apontava para a conversa fica, sem o
+  vínculo (`Notification.convId` não tem chave no banco); (2) **a porta é a
+  da exclusão de loja**: só o Super Admin (o admin da loja leva 403), com o
+  **nome da loja digitado e conferido em TODA etapa**, auditoria da
+  plataforma gravada ANTES de apagar (quem, quantas conversas e mensagens)
+  — **sem conseguir registrar, não apaga** — e uma linha na Central de
+  Comunicação da loja (`conversas.apagadas`) a cada etapa; (3) **em etapas
+  com orçamento de tempo** (lotes de 100 conversas, 20 s por etapa, sempre
+  pelo menos um lote — a mídia mora como data-URL no banco, dívida nº 1, e
+  apagar tudo numa transação é o que a Vercel corta no meio); a tela repete
+  até `restam` zerar e mostra o número que o servidor devolveu; falhou no
+  meio, "Continuar apagando" retoma; (4) **com corte, e a régua é UMA**
+  (`ondeApagar`, para a contagem, o lote e o que resta): só conversa criada
+  ATÉ o corte e **sem atividade depois dele** — a cliente que escreve
+  durante a limpeza abre conversa nova, que sobrevive, e a cliente ANTIGA
+  que escreve no meio mantém a conversa dela com a mensagem nova (a tela
+  diz quantas ficaram, `poupadas`); **o corte nasce na confirmação** (o GET
+  o devolve com a contagem) e viaja em toda etapa — nascendo na primeira
+  etapa, a que morresse sem resposta deixava a retomada com um corte mais
+  tarde; corte no futuro é puxado para agora (`corteSeguro`) e corte
+  ilegível é recusado (400), nunca vira "agora"; (5) o `companyId` vai em
+  toda consulta, inclusive no comando que apaga (RN-013); (6) **os dois
+  vínculos que a cascata solta têm índice** (`Message.replyToId` e
+  `Order.conversationId`, migrações `20261204100000` e `20261204100100`):
+  sem eles cada mensagem apagada varria a tabela de mensagens da PLATAFORMA
+  inteira — medido com 300 mil mensagens no Postgres local, um lote de 100
+  conversas levava **9 s**; com os índices, **7 ms** (achado da revisão: a
+  primeira versão estouraria o tempo em produção). **Limites ditos**: o
+  texto do pedido do catálogo que aparecia na conversa some (o pedido segue
+  em Pedidos); os fatos do BI dos últimos 7 dias são refeitos sem essas
+  mensagens (RN-082 — o passado congelado fica); quem está com a Central
+  aberta precisa recarregar; e **numa loja já conectada** a janela avisa: o
+  alarme de "WhatsApp mudo" (RN-105) recomeça do zero (loja sem mensagem
+  recebida é lida como loja nova até a próxima chegar) e a mensagem que
+  entrar no exato instante em que a conversa dela é apagada ainda pode se
+  perder — o ideal é limpar ANTES de conectar. Provado contra o Postgres
+  local (`scripts/e2e-apagar-conversas.ts`: 250 conversas em três etapas, a
+  nascida depois do corte e a antiga com mensagem nova ficam, o aviso do
+  sino perde o vínculo, pedido e clientes ficam, a loja vizinha intacta).
 
 ## Estado atual e pendências conhecidas
 
