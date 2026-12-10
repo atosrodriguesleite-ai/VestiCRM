@@ -1,3 +1,4 @@
+import { RolarAteAqui } from "@/components/rolar-ate-aqui";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -840,6 +841,9 @@ export default async function OrderDetailPage({
 
           {/* Envio via Melhor Envio (módulo pago à parte + conexão da loja) */}
           {company?.shippingEnabled && meConn && (
+            // âncora: a Separação manda para cá com "#envio" (RN-115)
+            <div id="envio" className="scroll-mt-24">
+            <RolarAteAqui id="envio" />
             <EnvioFrete
               orderId={order.id}
               customerName={order.customer.name}
@@ -873,6 +877,7 @@ export default async function OrderDetailPage({
                   : null
               }
             />
+            </div>
           )}
 
           {/* Pagamento */}

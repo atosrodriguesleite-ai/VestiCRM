@@ -4479,6 +4479,39 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   vira sigla ("Minas Gerais" → "MG"); e a gravação entra na **fila por
   pedido** da Separação (`travarPedido`), para o "era X" do histórico ser
   sempre o valor de verdade.
+  **A ETIQUETA COMPRADA SE IMPRIME NA LINHA — E COMPRAR NÃO MORA NA FILA**
+  (`separacao/papeis-do-envio.tsx`, mesmo dia, pergunta do dono: *"seria
+  interessante acessar as etiquetas de envio por essa página também?"*; a
+  loja imprime a etiqueta na hora de despachar, depois de embalar): o pedido
+  com etiqueta viva (Melhor Envio, não cancelada) ganha **Imprimir
+  etiqueta** — pela MESMA porta da ficha do pedido (`POST
+  /api/orders/[id]/frete`, ação `etiqueta`: o link do Melhor Envio expira e
+  é pedido um novo a cada clique; RN-007 pelo recorte de sempre; o link
+  devolvido FICA na linha, "Não abriu? Toque aqui", porque a aba aberta
+  depois da resposta é barrada calada pelo bloqueio de pop-up do
+  Safari) —, o
+  **código de rastreio** com copiar, e o outro papel da caixa: **DANFE da
+  nota** (os dois botões da RN-111, com a chave com que a etiqueta foi
+  comprada) ou, sem nota, a **declaração de conteúdo**. Vale nas duas
+  listas e também no pedido que já saiu (reimprimir). **Comprar fica na
+  ficha do pedido, de propósito**: gasta a carteira da loja, só a gerência
+  compra, e a compra tem cotação, medidas, seguro e nota que não cabem numa
+  linha; a linha sem etiqueta só dá o atalho **"Cotar e comprar etiqueta"**
+  (`/pedidos/<id>#envio`, que desce até o bloco de Envio —
+  `components/rolar-ate-aqui.tsx`: a ficha chega depois do esqueleto e o
+  navegador não rolava sozinho), e só para quem pode comprar numa loja com
+  o Melhor Envio ligado. **E a tela foi redesenhada** (pedido do dono: *"mais
+  bonita e mais dinâmica"*): **os cartões do topo são o resumo E o filtro**
+  — A separar, Aguardando envio (separado, ainda na loja), Saem hoje
+  (previsão para hoje ou vencida), Parados (pago há 2 dias úteis ou mais) e
+  Enviados (só o que SAIU de verdade: o separado que foi cancelado ou
+  voltou a orçamento não está na loja e também não saiu, e não entra em
+  visão nenhuma) —, um toque troca a lista sem recarregar, e **o número do cartão
+  sai da MESMA função da lista que ele abre** (`pertenceAVisao` /
+  `contarVisoes`, com o plano gravado na tela valendo na hora); cada pedido
+  é um cartão com a tarja de estado à esquerda (cinza, âmbar, vermelha,
+  verde), a ajuda saiu do caminho (botão "i") e "Separar o próximo" pula o
+  pedido que uma colega já está separando.
   **Limites ditos**: o plano é plano — não muda status, não compra etiqueta
   e não avisa ninguém quando a previsão vence (o vermelho na tela é o aviso
   por enquanto; sino e celular ficaram para depois, decisão de escopo); o
@@ -4487,8 +4520,11 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   que a tela mostra como atrasado se a data passou; e a espera conta segunda a
   sexta — feriado conta como dia útil (não há calendário de feriados), e a
   loja que despacha no sábado não vê o sábado contar.
-  Guardado em `expedicao.test.ts` (a régua e a porta, com banco de mentira)
-  e `plano-de-envio.test.tsx` (a linha em jsdom).
+  Guardado em `expedicao.test.ts` (a régua, as visões e a porta, com banco
+  de mentira), `plano-de-envio.test.tsx` e `papeis-do-envio.test.tsx` (a
+  linha em jsdom) e `separacao-view.test.tsx` (a tela: cada cartão abre a
+  lista com o número que mostra, o pedido que veio nas duas consultas
+  aparece uma vez, e "o próximo" não pula o que a própria pessoa começou).
 - **Estoque** (gated por loja, `Company.estoqueEnabled`, porteira em
   `lib/estoque/gate.ts`; desenhado com o dono em 09/09/2026 e entregue em
   quatro abas — Inventário, Mínimos, Painel, Produção (e, desde 08/10/2026,

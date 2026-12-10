@@ -132,7 +132,7 @@ export function PlanoDeEnvio({
         </div>
         <p className="mt-2 text-[11px] text-gray-500">Para tirar uma informação, apague o campo e salve. Fica registrado no histórico do pedido.</p>
         {erro && (
-          <p role="alert" className="mt-2 text-xs text-red-700">
+          <p role="alert" className="mt-2 text-xs text-rose-700">
             {erro}
           </p>
         )}
@@ -144,10 +144,10 @@ export function PlanoDeEnvio({
   const vazio = "border border-dashed border-gray-300 text-gray-500 hover:border-brand-400 hover:text-brand-700";
   const corDaPrevisao =
     situacao === "vencida"
-      ? "bg-red-50 text-red-700 border border-red-200"
+      ? "bg-rose-50 text-rose-700 border border-rose-200"
       : situacao === "hoje"
-        ? "bg-amber-50 text-amber-800 border border-amber-200"
-        : "bg-emerald-50 text-emerald-800 border border-emerald-200";
+        ? "bg-amber-50 text-amber-700 border border-amber-200"
+        : "bg-emerald-50 text-emerald-700 border border-emerald-200";
   const chip = "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition";
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">

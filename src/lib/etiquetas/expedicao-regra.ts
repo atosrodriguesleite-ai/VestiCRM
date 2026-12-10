@@ -204,3 +204,52 @@ export function fraseDaMudanca(
   if (partes.length === 0) return null;
   return `Expedição — ${partes.join("; ")}, por ${quem}`;
 }
+
+/**
+ * AS VISÕES DA TELA DE SEPARAÇÃO (RN-115): os cartões do topo são o filtro.
+ * Cada um responde uma pergunta da expedição, e a conta do cartão é a MESMA
+ * da lista que ele abre (uma função para os dois — número que diz 3 e lista
+ * que abre 2 é o defeito que a casa já pagou caro).
+ *   • separar    — pago, na loja, ainda não separado
+ *   • aguardando — já separado, ainda na loja (falta despachar)
+ *   • hoje       — na loja com a previsão para hoje ou já vencida
+ *   • parados    — na loja, pago há 2 dias úteis ou mais
+ *   • enviados   — separado e já SAIU de verdade (a conferência dos últimos
+ *                  dias). O separado que foi cancelado ou voltou a orçamento
+ *                  não está na loja e também não saiu: não entra em visão
+ *                  nenhuma — chamá-lo de "enviado" seria mentira
+ */
+export const VISOES = ["separar", "aguardando", "hoje", "parados", "enviados"] as const;
+export type Visao = (typeof VISOES)[number];
+
+export type LinhaParaVisao = {
+  pagoEm: Date | string | null;
+  separadoEm: Date | string | null;
+  naLoja: boolean;
+  /** enviado, entregue ou entregue a receber — NÃO é o avesso de `naLoja` */
+  saiu: boolean;
+  previsaoEnvio: string | null;
+};
+
+export function pertenceAVisao(l: LinhaParaVisao, visao: Visao, agora: Date = new Date()): boolean {
+  switch (visao) {
+    case "separar":
+      return l.naLoja && !l.separadoEm;
+    case "aguardando":
+      return l.naLoja && Boolean(l.separadoEm);
+    case "hoje": {
+      const s = situacaoDaPrevisao(l.previsaoEnvio, agora);
+      return l.naLoja && (s === "hoje" || s === "vencida");
+    }
+    case "parados":
+      return l.naLoja && nivelDaEspera(diasEsperando(l.pagoEm, agora)) !== "ok";
+    case "enviados":
+      return l.saiu;
+  }
+}
+
+export function contarVisoes(linhas: LinhaParaVisao[], agora: Date = new Date()): Record<Visao, number> {
+  const conta = { separar: 0, aguardando: 0, hoje: 0, parados: 0, enviados: 0 };
+  for (const l of linhas) for (const v of VISOES) if (pertenceAVisao(l, v, agora)) conta[v]++;
+  return conta;
+}

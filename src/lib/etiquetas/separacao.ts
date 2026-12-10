@@ -1,3 +1,4 @@
+import { tipoDaCompradora } from "../nfe-natureza";
 import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import type { SessionUser } from "../auth";
@@ -33,7 +34,8 @@ export type PedidoNaFila = {
   status: string;
   pagoEm: Date | null;
   /** separação em andamento: quem e desde quando */
-  emAndamento: { quem: string; desde: Date } | null;
+  /** `minha`: é de quem está vendo a tela ("Separar o próximo" não pula a própria) */
+  emAndamento: { quem: string; desde: Date; minha: boolean } | null;
   separadoEm: Date | null;
   /** RN-115 — o que a expedição precisa ver sem abrir o pedido */
   /** "Cidade/UF" (da etiqueta quando há; senão da ficha — `enderecoDoPedido`) */
@@ -44,8 +46,20 @@ export type PedidoNaFila = {
   transportadora: string | null;
   /** etiqueta já comprada aqui (não cancelada): "Correios SEDEX" — é fato, vale mais que o plano */
   etiqueta: string | null;
+  /**
+   * Os papéis da etiqueta comprada, para imprimir sem abrir o pedido: o
+   * código de rastreio e, se ela saiu COM nota, a chave (o DANFE simplificado,
+   * RN-111) — sem nota, o papel é a declaração de conteúdo. Nulo sem etiqueta.
+   */
+  papeis: { rastreio: string | null; chaveDaNota: string | null; contribuinte: boolean } | null;
   /** ainda não saiu da loja (status de fila): é quando o plano se edita */
   naLoja: boolean;
+  /**
+   * Saiu DE VERDADE (enviado, entregue, entregue a receber). Não é o avesso
+   * de `naLoja`: o separado que foi CANCELADO, ou voltou a orçamento, não
+   * está na loja e também não saiu — contá-lo como "enviado" seria mentira.
+   */
+  saiu: boolean;
 };
 
 /** Teto da fila: acima disso a tela DIZ que cortou (nunca esconde em silêncio). */
@@ -62,20 +76,23 @@ const selecao = {
   freteGratis: true,
   previsaoEnvioEm: true,
   transportadoraPrevista: true,
-  customer: { select: { name: true, city: true, state: true } },
+  customer: { select: { name: true, city: true, state: true, cnpj: true, stateRegistration: true } },
   seller: { select: { name: true } },
   items: { select: { quantity: true } },
-  shipping: { select: { city: true, state: true, meOrderId: true, meCarrier: true, meService: true, meStatus: true } },
+  shipping: { select: { city: true, state: true, meOrderId: true, meCarrier: true, meService: true, meStatus: true, trackingCode: true, nfeKey: true } },
   separacoes: {
     where: { concluidaEm: null, descartadaEm: null },
-    select: { iniciadaEm: true, user: { select: { name: true } } },
+    select: { iniciadaEm: true, userId: true, user: { select: { name: true } } },
     take: 1,
   },
 } as const;
 
 type PedidoLido = Prisma.OrderGetPayload<{ select: typeof selecao }>;
 
-function linha(p: PedidoLido): PedidoNaFila {
+/** Os status em que o pacote já foi embora (RN-069: a venda a prazo entregue também). */
+const STATUS_QUE_SAIU = new Set<string>(["ENVIADO", "ENTREGUE", "ENTREGUE_A_RECEBER"]);
+
+function linha(p: PedidoLido, quemVe: string): PedidoNaFila {
   const { cidade, uf } = enderecoDoPedido(p);
   const etiquetaViva = p.shipping?.meOrderId && p.shipping.meStatus !== "CANCELADO";
   return {
@@ -86,7 +103,9 @@ function linha(p: PedidoLido): PedidoNaFila {
     pecas: p.items.reduce((s, i) => s + i.quantity, 0),
     status: orderStatusLabel[p.status] ?? p.status,
     pagoEm: p.paidAt,
-    emAndamento: p.separacoes[0] ? { quem: p.separacoes[0].user?.name ?? "alguém", desde: p.separacoes[0].iniciadaEm } : null,
+    emAndamento: p.separacoes[0]
+      ? { quem: p.separacoes[0].user?.name ?? "alguém", desde: p.separacoes[0].iniciadaEm, minha: p.separacoes[0].userId === quemVe }
+      : null,
     separadoEm: p.separadoEm,
     // "Minas Gerais" (como a loja online grava) vira "MG": cabe na linha e na folha
     destino: destinoCurto(cidade, uf ? siglaDoEstado(uf) ?? uf : null),
@@ -94,7 +113,15 @@ function linha(p: PedidoLido): PedidoNaFila {
     previsaoEnvio: diaDaPrevisao(p.previsaoEnvioEm),
     transportadora: p.transportadoraPrevista,
     etiqueta: etiquetaViva ? [p.shipping?.meCarrier, p.shipping?.meService].filter(Boolean).join(" ") || "etiqueta comprada" : null,
+    papeis: etiquetaViva
+      ? {
+          rastreio: p.shipping?.trackingCode ?? null,
+          chaveDaNota: p.shipping?.nfeKey ?? null,
+          contribuinte: tipoDaCompradora(p.customer) === "CONTRIBUINTE",
+        }
+      : null,
     naLoja: (STATUS_NA_FILA as readonly string[]).includes(p.status),
+    saiu: STATUS_QUE_SAIU.has(p.status),
   };
 }
 
@@ -124,7 +151,7 @@ export async function pedidosNaLoja(
     }),
     db.order.count({ where }),
   ]);
-  return { pedidos: pedidos.map(linha), cortada: total > pedidos.length };
+  return { pedidos: pedidos.map((p) => linha(p, user.id)), cortada: total > pedidos.length };
 }
 
 /**
@@ -164,10 +191,10 @@ export async function filaDeSeparacao(
     }),
   ]);
   // quem espera o envio vem primeiro, do separado há mais tempo para o mais novo
-  const feitos = separados.map(linha);
+  const feitos = separados.map((p) => linha(p, user.id));
   const esperando = feitos.filter((l) => l.naLoja).reverse();
   const jaSairam = feitos.filter((l) => !l.naLoja);
-  return { aSeparar: aSeparar.map(linha), separados: [...esperando, ...jaSairam], cortada: totalASeparar > aSeparar.length };
+  return { aSeparar: aSeparar.map((p) => linha(p, user.id)), separados: [...esperando, ...jaSairam], cortada: totalASeparar > aSeparar.length };
 }
 
 export type EstadoDaSeparacao = {

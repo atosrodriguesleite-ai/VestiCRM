@@ -14,7 +14,9 @@ import {
   fraseDaMudanca,
   lerPrevisaoDeEnvio,
   lerTransportadora,
+  contarVisoes,
   nivelDaEspera,
+  pertenceAVisao,
   pagoHoje,
   situacaoDaPrevisao,
   textoDaEspera,
@@ -263,8 +265,40 @@ describe("RN-115: as portas e a folha", () => {
     expect(folha).not.toContain("db.order");
   });
 
+  it("os cartões do topo contam pela MESMA régua da lista que abrem", () => {
+    // AGORA = quinta 10/12/2026
+    const l = (x: Partial<{ pagoEm: string | null; separadoEm: string | null; naLoja: boolean; saiu: boolean; previsaoEnvio: string | null }>) => ({
+      pagoEm: "2026-12-10T12:00:00.000Z",
+      separadoEm: null,
+      naLoja: true,
+      saiu: false,
+      previsaoEnvio: null,
+      ...x,
+    });
+    const linhas = [
+      l({}), // pago hoje, a separar
+      l({ pagoEm: "2026-12-07T15:00:00.000Z" }), // 3 dias úteis: parado
+      l({ previsaoEnvio: "2026-12-10" }), // sai hoje
+      l({ previsaoEnvio: "2026-12-08", separadoEm: "2026-12-09T15:00:00.000Z" }), // separado, previsão vencida
+      l({ previsaoEnvio: "2026-12-11" }), // sai amanhã
+      l({ naLoja: false, saiu: true, separadoEm: "2026-12-09T15:00:00.000Z", previsaoEnvio: "2026-12-08", pagoEm: "2026-12-01T15:00:00.000Z" }), // já saiu
+      // separado e depois CANCELADO: não está na loja e não saiu — não é "enviado"
+      l({ naLoja: false, saiu: false, separadoEm: "2026-12-09T15:00:00.000Z" }),
+    ];
+    const conta = contarVisoes(linhas, AGORA);
+    expect(conta).toEqual({ separar: 4, aguardando: 1, hoje: 2, parados: 1, enviados: 1 });
+    for (const v of ["separar", "aguardando", "hoje", "parados", "enviados"] as const)
+      expect(linhas.filter((x) => pertenceAVisao(x, v, AGORA)).length).toBe(conta[v]);
+    // o que já saiu não é "parado" nem "sai hoje", por mais velho que seja
+    expect(pertenceAVisao(linhas[5], "parados", AGORA)).toBe(false);
+    expect(pertenceAVisao(linhas[5], "hoje", AGORA)).toBe(false);
+    // o cancelado depois de separado não entra em visão nenhuma
+    for (const v of ["separar", "aguardando", "hoje", "parados", "enviados"] as const)
+      expect(pertenceAVisao(linhas[6], v, AGORA)).toBe(false);
+  });
+
   it("a tela (navegador) importa só a regra pura, nunca o arquivo com banco", () => {
-    for (const tela of ["src/app/(app)/separacao/separacao-view.tsx", "src/app/(app)/separacao/plano-de-envio.tsx"]) {
+    for (const tela of ["src/app/(app)/separacao/separacao-view.tsx", "src/app/(app)/separacao/plano-de-envio.tsx", "src/app/(app)/separacao/papeis-do-envio.tsx"]) {
       const src = ler(tela);
       expect(src).not.toMatch(/from "@\/lib\/etiquetas\/(expedicao|separacao)"/);
     }
