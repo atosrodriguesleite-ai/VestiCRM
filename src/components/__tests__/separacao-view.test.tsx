@@ -42,6 +42,7 @@ function linha(x: Partial<LinhaDaFila> & { id: string }): LinhaDaFila {
     papeis: null,
     naLoja: true,
     saiu: false,
+    producao: null,
     ...x,
   };
 }
@@ -113,5 +114,34 @@ describe("\"Separar o próximo\"", () => {
   it("se todos estão com colegas, ainda aponta o mais antigo", () => {
     tela([linha({ id: "1", emAndamento: { quem: "Bia", desde: AGORA, minha: false } })], []);
     expect(proximo()).toBe("/separacao/1");
+  });
+});
+
+// RN-116 — o cartão da produção
+describe("RN-116: o cartão \"Para produção\"", () => {
+  const peca = (quantidade: number) => ({ variantId: "v1", rotulo: "Regata Alça", detalhe: "Preto · M", quantidade, desde: null });
+  const fila = [
+    linha({ id: "1", producao: { pecas: [peca(4)], total: 4, soFaltaEla: true } }),
+    linha({ id: "2", producao: { pecas: [peca(3)], total: 3, soFaltaEla: false } }),
+    linha({ id: "7" }),
+  ];
+
+  it("o pedido que só espera a produção sai de 'A separar' e 'o próximo' não o oferece", () => {
+    tela(fila, []);
+    expect(numeroDo(/A separar/)).toBe(2);
+    expect(screen.getByText(/Separar o próximo/).closest("a")!.getAttribute("href")).toBe("/separacao/2");
+    expect(numeroDo(/Para produção/)).toBe(2);
+  });
+
+  it("abre a lista somada por peça, com o pedido a que cada uma pertence, e o botão de imprimir", () => {
+    tela(fila, []);
+    fireEvent.click(cartao(/Para produção/));
+    expect(screen.getByText(/O que produzir: 7 peças/)).toBeTruthy();
+    expect(screen.getByText("7×")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /#1 Cliente 1 \(4\)/ }).getAttribute("href")).toBe("/separacao/1");
+    expect(screen.getByRole("link", { name: /#2 Cliente 2 \(3\)/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Imprimir lista para a produção/ }).getAttribute("href")).toBe("/folha-de-producao");
+    expect(screen.getByText("aguardando produção")).toBeTruthy();
+    expect(screen.getByText(/só falta ela para concluir/)).toBeTruthy();
   });
 });

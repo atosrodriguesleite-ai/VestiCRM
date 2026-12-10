@@ -116,8 +116,8 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
         : new Response(JSON.stringify({ ok: true }), { status: 200 });
     render(<SepararView inicial={inicial} meuId="eu" />);
     fireEvent.click(screen.getAllByRole("button", { name: "não tem na arara" })[0]);
-    fireEvent.change(screen.getByLabelText("Quantidade em falta"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: "ok" }));
+    fireEvent.change(screen.getByLabelText("Quantas não tem na arara"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "sai sem ela" }));
     fireEvent.click(linha(/Preto · M/));
     expect(screen.getAllByText(/26 conferidas na mão/).length).toBeGreaterThan(0);
     await waitFor(() => expect(chamadas.length).toBe(2));
@@ -183,5 +183,68 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
     // 25 bipadas + 5 na mão = 30: a linha está FECHADA aqui também
     expect(linha(/Preto · M/).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getAllByText(/5 conferidas na mão/).length).toBeGreaterThan(0);
+  });
+});
+
+// RN-116 — a linha da peça
+describe("RN-116: a peça que não tem na arara vai para a produção e o pedido espera", () => {
+  it("'vai para produção' marca a linha, manda ao servidor e NÃO libera o concluir", async () => {
+    responder = (url) =>
+      url.endsWith("/producao")
+        ? new Response(JSON.stringify({ ok: true, item: { producao: 4 } }), { status: 200 })
+        : new Response(JSON.stringify({ ok: true }), { status: 200 });
+    render(<SepararView inicial={inicial} meuId="eu" />);
+    fireEvent.click(screen.getAllByRole("button", { name: "não tem na arara" })[0]);
+    fireEvent.change(screen.getByLabelText("Quantas não tem na arara"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "vai para produção" }));
+    expect(screen.getAllByText(/· 4 na produção/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    expect(chamadas[0].url.endsWith("/producao")).toBe(true);
+    expect(chamadas[0].corpo).toMatchObject({ variantId: "va", quantidade: 4, carimbo: null });
+    // o resto conferido: só falta a produção — e o pedido NÃO conclui
+    fireEvent.click(linha(/Branco · G/));
+    // o toque na linha fecha só as 26 SEM destino: as 4 da produção ficam lá
+    fireEvent.click(linha(/Preto · M/));
+    expect(screen.getAllByText(/26 conferidas na mão/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/· 4 na produção/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(chamadas.some((c) => c.url.endsWith("/na-mao") && c.corpo.variantId === "va" && c.corpo.quantidade === 26 && !("marcar" in c.corpo))).toBe(true));
+    expect((screen.getByRole("button", { name: /Concluir separação/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "mudar produção" })).toBeTruthy();
+  });
+
+  it("só falta a produção: a tela diz que o pedido fica guardado, e tocar na peça quando ela chega libera o concluir", async () => {
+    const esperando = {
+      ...inicial,
+      itens: [
+        { ...inicial.itens[0], naMao: 26, producao: 4 },
+        { ...inicial.itens[1], bipada: 2 },
+      ],
+    };
+    render(<SepararView inicial={esperando} meuId="eu" />);
+    expect(screen.getByText(/Esperando 4 peças da produção/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Concluir separação/ }) as HTMLButtonElement).disabled).toBe(true);
+    // o toque que consome a produção PERGUNTA antes: "não" deixa tudo como está
+    const confirmar = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmar);
+    fireEvent.click(linha(/Preto · M/));
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText(/· 4 na produção/).length).toBeGreaterThan(0);
+    confirmar.mockReturnValue(true);
+    fireEvent.click(linha(/Preto · M/)); // chegou: fecha a linha
+    expect(screen.queryByText(/na produção/)).toBeNull();
+    expect((screen.getByRole("button", { name: /Concluir separação/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("o servidor recusou: a tela DIZ e relê a contagem dele (a peça não fica na produção só aqui)", async () => {
+    responder = (url) =>
+      url.endsWith("/producao")
+        ? new Response(JSON.stringify({ error: "Este pedido não está mais na fila.", motivo: null }), { status: 409 })
+        : new Response(JSON.stringify({ ...inicial }), { status: 200 });
+    render(<SepararView inicial={inicial} meuId="eu" />);
+    fireEvent.click(screen.getAllByRole("button", { name: "não tem na arara" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "vai para produção" }));
+    expect(screen.getAllByText(/· 30 na produção/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText(/não está mais na fila/)).toBeTruthy());
+    await waitFor(() => expect(screen.queryByText(/na produção/)).toBeNull());
   });
 });

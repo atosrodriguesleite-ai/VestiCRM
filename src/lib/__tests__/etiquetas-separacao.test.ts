@@ -11,6 +11,9 @@ import {
   marcarNaMao,
   definirNaMao,
   mesclarComGravado,
+  passarParaProducao,
+  producaoDoPedido,
+  semDestino,
   resolvidas,
   pacoteMudou,
   podeConcluir,
@@ -23,7 +26,7 @@ import { ean13Interno } from "../etiquetas/ean13";
 import { PAID_ORDER_STATUSES } from "../orders";
 import { STATUS_QUE_SEGURAM_NA_LOJA } from "../estoque/inventario";
 
-// Guarda RN-060
+// Guarda RN-060, RN-116
 /**
  * RN-060 — SEPARAÇÃO DE PEDIDO POR LEITOR: O BIPE SÓ ACEITA O QUE ESTÁ NO
  * PEDIDO, NA QUANTIDADE DO PEDIDO, E FICA REGISTRADO QUEM SEPAROU.
@@ -113,7 +116,7 @@ describe("RN-060: concluir", () => {
     expect(podeConcluir(itens)).toBe(false); // falta a linha B
     itens = aplicarBipe(itens, avaliarBipe(itens, B));
     expect(podeConcluir(itens)).toBe(true);
-    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 3, naMao: 0, faltas: 0, faltamBipar: 0, completa: true });
+    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 3, naMao: 0, faltas: 0, producao: 0, faltamBipar: 0, soFaltaProducao: false, completa: true });
   });
 
   it("a falta declarada fecha a linha e é contada à parte (o pacote sai incompleto, e isso é DITO)", () => {
@@ -170,7 +173,7 @@ describe("RN-060: conferir na mão, sem leitor (o clique na peça)", () => {
     itens = marcarNaMao(itens, "vb", true);
     expect(podeConcluir(itens)).toBe(true);
     // o que foi na mão é contado À PARTE do que o leitor conferiu
-    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 0, naMao: 3, faltas: 0, faltamBipar: 0, completa: true });
+    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 0, naMao: 3, faltas: 0, producao: 0, faltamBipar: 0, soFaltaProducao: false, completa: true });
   });
 
   it("desmarcar devolve a linha — e só tira o que foi na mão: bipe e falta ficam", () => {
@@ -350,5 +353,123 @@ describe("RN-060: a fila e o registro", () => {
     for (const r of ["route.ts", "[orderId]/route.ts", "[orderId]/bipe/route.ts", "[orderId]/falta/route.ts", "[orderId]/concluir/route.ts"]) {
       expect(ler(`src/app/api/etiquetas/separacao/${r}`)).toContain("porteiraEtiquetas()");
     }
+  });
+});
+
+// (RN-116 — declarada no topo do arquivo)
+/**
+ * RN-116 — PEÇA QUE NÃO TEM NA ARARA VAI PARA A PRODUÇÃO, O PEDIDO ESPERA,
+ * E ELA FICA À VISTA COM O PEDIDO A QUE PERTENCE.
+ */
+describe("RN-116: passar para a produção", () => {
+  const base = (): ItemDaSeparacao[] => [
+    { variantId: "va", rotulo: "Regata Alça", detalhe: "Preto · M", codigo: ean13Interno(101), pedida: 8, bipada: 0, falta: 0 },
+    { variantId: "vb", rotulo: "Regata Alça", detalhe: "Branco · G", codigo: ean13Interno(102), pedida: 2, bipada: 0, falta: 0 },
+  ];
+
+  it("a peça na produção NÃO fecha a linha: o pedido espera e não conclui", () => {
+    let itens = definirNaMao(base(), "va", 4); // tem 4 de 8
+    itens = passarParaProducao(itens, "va", 4); // as outras 4 a confecção faz
+    itens = definirNaMao(itens, "vb", 2);
+    expect(itens[0]).toMatchObject({ naMao: 4, producao: 4, falta: 0 });
+    expect(resolvidas(itens[0])).toBe(4);
+    expect(podeConcluir(itens)).toBe(false);
+    const r = resumoDaSeparacao(itens);
+    expect(r).toMatchObject({ producao: 4, faltamBipar: 4, soFaltaProducao: true, completa: false });
+    expect(producaoDoPedido(itens)).toEqual({
+      pecas: [{ variantId: "va", rotulo: "Regata Alça", detalhe: "Preto · M", quantidade: 4, desde: null }],
+      total: 4,
+      soFaltaEla: true,
+    });
+  });
+
+  it("com outra peça ainda por separar, NÃO é 'só falta ela'", () => {
+    const itens = passarParaProducao(base(), "va", 8);
+    expect(resumoDaSeparacao(itens).soFaltaProducao).toBe(false);
+    expect(producaoDoPedido(itens)?.soFaltaEla).toBe(false);
+    expect(semDestino(itens[1])).toBe(2);
+    expect(producaoDoPedido(base())).toBeNull();
+  });
+
+  it("nunca passa do que não foi conferido, e zero tira (o campo some)", () => {
+    let itens = definirNaMao(base(), "va", 5);
+    itens = passarParaProducao(itens, "va", 99);
+    expect(itens[0].producao).toBe(3);
+    itens = passarParaProducao(itens, "va", 0);
+    expect(itens[0]).not.toHaveProperty("producao");
+    expect(passarParaProducao(base(), "va", Number.NaN)[0]).not.toHaveProperty("producao");
+    expect(passarParaProducao(base(), "va", -3)[0]).not.toHaveProperty("producao");
+  });
+
+  it("a peça que CHEGA e é conferida sai da produção sozinha — pelo bipe e pela mão", () => {
+    let itens = passarParaProducao(base(), "va", 8);
+    const r = avaliarBipe(itens, ean13Interno(101));
+    expect(r.aceito).toBe(true);
+    itens = aplicarBipe(itens, r);
+    expect(itens[0]).toMatchObject({ bipada: 1, producao: 7 });
+    itens = definirNaMao(itens, "va", 3);
+    expect(itens[0]).toMatchObject({ bipada: 1, naMao: 3, producao: 4 });
+    itens = marcarNaMao(itens, "va", true); // chegou tudo
+    expect(itens[0]).toMatchObject({ bipada: 1, naMao: 7 });
+    expect(itens[0]).not.toHaveProperty("producao");
+    expect(podeConcluir([itens[0]])).toBe(true);
+  });
+
+  it("o TOQUE na linha fecha só o que está sem destino; quando só resta a produção, o toque é 'chegou'", () => {
+    let itens = passarParaProducao(base(), "va", 3); // 5 na arara, 3 a confecção faz
+    itens = marcarNaMao(itens, "va", true);
+    expect(itens[0]).toMatchObject({ naMao: 5, producao: 3 });
+    expect(acaoDoClique(itens[0])).toBe("marcar");
+    itens = marcarNaMao(itens, "va", true); // chegou
+    expect(itens[0]).toMatchObject({ naMao: 8 });
+    expect(itens[0]).not.toHaveProperty("producao");
+  });
+
+  it("produção e 'sai sem ela' cedem o lugar uma à outra, sem passar da linha", () => {
+    let itens = declararFalta(base(), "va", 8); // ia sair sem
+    itens = passarParaProducao(itens, "va", 8); // mudou de ideia: vai produzir
+    expect(itens[0]).toMatchObject({ falta: 0, producao: 8 });
+    itens = declararFalta(itens, "va", 3); // 3 saem sem, 5 seguem na produção
+    expect(itens[0]).toMatchObject({ falta: 3, producao: 5 });
+    itens = passarParaProducao(itens, "va", 2); // a falta de 3 cabe: fica
+    expect(itens[0]).toMatchObject({ falta: 3, producao: 2 });
+    expect(semDestino(itens[0])).toBe(3);
+  });
+
+  it("gravado e relido: a produção e a data atravessam, cortadas pelo pedido de hoje", () => {
+    const gravado = passarParaProducao(base(), "va", 6).map((i) => (i.variantId === "va" ? { ...i, producaoEm: "2026-12-10T15:00:00.000Z" } : i));
+    const lido = lerItensDaSeparacao(JSON.stringify(gravado));
+    expect(lido[0]).toMatchObject({ producao: 6, producaoEm: "2026-12-10T15:00:00.000Z" });
+    expect(lido[1]).not.toHaveProperty("producao");
+    // o pedido foi editado: a linha agora pede 4
+    const hoje = base().map((i) => (i.variantId === "va" ? { ...i, pedida: 4 } : i));
+    const m = mesclarComGravado(hoje, lido);
+    expect(m[0]).toMatchObject({ pedida: 4, producao: 4, producaoEm: "2026-12-10T15:00:00.000Z" });
+    // linha sem produção fica igual à de antes do recurso
+    expect(m[1]).not.toHaveProperty("producao");
+    expect(m[1]).not.toHaveProperty("producaoEm");
+  });
+
+  it("na conclusão, a falta do navegador não engole o que o servidor tem na produção", () => {
+    const servidor = passarParaProducao(base(), "va", 8);
+    const c = conciliarContagens(servidor, [{ variantId: "va", falta: 8 }]);
+    expect(c[0]).toMatchObject({ falta: 0, producao: 8 });
+    expect(podeConcluir(c)).toBe(false);
+  });
+
+  it("a porta é a da Separação, com histórico, e a tela usa a regra pura", () => {
+    const rota = ler("src/app/api/etiquetas/separacao/[orderId]/producao/route.ts");
+    expect(rota).toContain("porteiraEtiquetas()");
+    expect(rota).toContain("registrarProducao(");
+    const src = ler("src/lib/etiquetas/separacao.ts");
+    const fn = src.slice(src.indexOf("export async function registrarProducao"), src.indexOf("export async function registrarNaMao"));
+    expect(fn).toContain("travarPedido(tx, orderId)");
+    expect(fn).toContain("separacaoAberta(tx, user, orderId, carimboVisto)");
+    expect(fn).toContain("orderScope(user)");
+    expect(fn).toContain("passou para a PRODUÇÃO");
+    expect(fn).toContain("tx.orderEvent.create");
+    expect(ler("src/app/(app)/separacao/[orderId]/separar-view.tsx")).toContain("passarParaProducao(itensRef.current");
+    expect(ler("src/app/folha-de-producao/page.tsx")).toContain("porteiraEtiquetasTela()");
+    expect(ler("scripts/confere-separacao.ts")).toContain("producao:");
   });
 });

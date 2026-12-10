@@ -13,6 +13,7 @@ import {
   MapPin,
   PackageCheck,
   Printer,
+  Scissors,
   ScanBarcode,
   Search,
   Send,
@@ -29,6 +30,7 @@ import {
   pagoHoje,
   pertenceAVisao,
   situacaoDaPrevisao,
+  somarParaProducao,
   SUGESTOES_DE_TRANSPORTADORA,
   textoDaEspera,
   type Visao,
@@ -54,6 +56,8 @@ export type LinhaDaFila = {
   papeis: Papeis | null;
   naLoja: boolean;
   saiu: boolean;
+  /** RN-116 — peças deste pedido passadas para a produção */
+  producao: { pecas: { variantId: string; rotulo: string; detalhe: string; quantidade: number; desde: string | null }[]; total: number; soFaltaEla: boolean } | null;
 };
 
 /** A cor da espera (RN-115): 2 dias úteis pago e parado é atenção; 3 ou mais, alerta. */
@@ -74,6 +78,7 @@ function textoDoFrete(f: LinhaDaFila["frete"]): string | null {
 /** Os cartões do topo: cada um é um número E o filtro que abre a lista dele. */
 const CARTOES: { visao: Visao; rotulo: string; dica: string; icone: typeof Clock; tom: "neutro" | "atencao" | "alerta" | "feito" }[] = [
   { visao: "separar", rotulo: "A separar", dica: "pagos, esperando o leitor", icone: ScanBarcode, tom: "neutro" },
+  { visao: "producao", rotulo: "Para produção", dica: "peças que não tinha na arara", icone: Scissors, tom: "atencao" },
   { visao: "aguardando", rotulo: "Aguardando envio", dica: "separados, falta despachar", icone: PackageCheck, tom: "neutro" },
   { visao: "hoje", rotulo: "Saem hoje", dica: "previsão para hoje ou vencida", icone: CalendarClock, tom: "atencao" },
   { visao: "parados", rotulo: "Parados", dica: "pagos há 2 dias úteis ou mais", icone: AlarmClock, tom: "alerta" },
@@ -82,6 +87,7 @@ const CARTOES: { visao: Visao; rotulo: string; dica: string; icone: typeof Clock
 
 const TITULO: Record<Visao, string> = {
   separar: "A separar",
+  producao: "Pedidos com peça na produção",
   aguardando: "Separados — aguardando envio",
   hoje: "Para sair hoje (e os que já passaram da previsão)",
   parados: "Pagos e parados há 2 dias úteis ou mais",
@@ -90,6 +96,7 @@ const TITULO: Record<Visao, string> = {
 
 const VAZIO: Record<Visao, { titulo: string; dica: string }> = {
   separar: { titulo: "Nada para separar agora.", dica: "Todo pedido pago que ainda não foi separado aparece aqui, do mais antigo para o mais novo." },
+  producao: { titulo: "Nenhuma peça na produção.", dica: "Ao separar, a peça que não tem na arara pode ser passada para a produção — ela aparece aqui, com o pedido a que pertence." },
   aguardando: { titulo: "Nenhum pacote esperando envio.", dica: "Pedido separado que ainda não foi marcado como enviado aparece aqui." },
   hoje: { titulo: "Nada marcado para sair hoje.", dica: "Marque a previsão de envio em cada pedido e os de hoje aparecem aqui." },
   parados: { titulo: "Nenhum pedido parado. 👏", dica: "Aqui entra o pedido pago há 2 dias úteis ou mais que ainda está na loja." },
@@ -178,11 +185,14 @@ export function SeparacaoView({
   const aFila = todas.filter((l) => pertenceAVisao(l, "separar", quando));
   const primeiro = aFila.find((l) => !l.emAndamento || l.emAndamento.minha) ?? aFila[0];
   // a fila cortada no teto afeta todo número que sai dela
+  // RN-116 — o que a produção precisa fazer, somado por peça (de TODOS os pedidos, sem a busca)
+  const paraProducao = useMemo(() => somarParaProducao(todas.filter((l) => pertenceAVisao(l, "producao", quando))), [todas, agora]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pecasNaProducao = paraProducao.reduce((s, p) => s + p.quantidade, 0);
 
   return (
     <div className="space-y-5">
       {/* O RESUMO É O FILTRO: cada cartão diz quantos e abre a lista dele */}
-      <div role="tablist" aria-label="O que mostrar" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+      <div role="tablist" aria-label="O que mostrar" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {CARTOES.map((c) => {
           const n = contagem[c.visao];
           const ativo = visao === c.visao;
@@ -196,7 +206,7 @@ export function SeparacaoView({
               role="tab"
               aria-selected={ativo}
               onClick={() => setVisao(c.visao)}
-              className={`group flex h-full flex-col justify-start text-left rounded-2xl border px-4 py-3.5 last:col-span-2 sm:last:col-span-1 transition duration-200 active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
+              className={`group flex h-full flex-col justify-start text-left rounded-2xl border px-4 py-3.5 transition duration-200 active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
                 ativo
                   ? "bg-white border-brand-400 shadow-pop ring-1 ring-brand-400/40"
                   : "bg-white/60 border-slate-200/70 hover:bg-white hover:border-slate-300/70 hover:shadow-card"
@@ -263,7 +273,8 @@ export function SeparacaoView({
           Só entra pedido <b>pago</b> que ainda está na loja. Abra o pedido, bipe cada peça com o leitor e conclua — o pedido vira
           &ldquo;Separação&rdquo; e fica registrado quem separou. Em cada pedido dá para marcar <b>quando o pacote deve sair</b> e{" "}
           <b>por qual transportadora</b>, e imprimir a etiqueta que já foi comprada. A espera conta dias úteis (segunda a sexta). A folha
-          impressa sai com o que estiver marcado e com espaço para o resto.
+          impressa sai com o que estiver marcado e com espaço para o resto. Peça que <b>não tem na arara</b> pode ser passada para a{" "}
+          <b>produção</b> na tela do pedido: ela aparece no cartão &ldquo;Para produção&rdquo; e o pedido espera por ela.
         </p>
       )}
       <datalist id={ID_DAS_SUGESTOES}>
@@ -278,9 +289,46 @@ export function SeparacaoView({
           <span className="text-xs text-gray-500" aria-live="polite">
             {lista.length} pedido{lista.length === 1 ? "" : "s"}
             {busca && lista.length !== contagem[visao] ? ` de ${contagem[visao]}` : ""}
-            {cortada && (visao === "separar" || visao === "hoje" || visao === "parados") && <span className="text-amber-700"> · mostrando só os {aSeparar.length} mais antigos</span>}
+            {cortada && (visao === "separar" || visao === "producao" || visao === "hoje" || visao === "parados") && <span className="text-amber-700"> · mostrando só os {aSeparar.length} mais antigos</span>}
           </span>
         </div>
+        {/* RN-116 — O QUE PRODUZIR, somado por peça, com os pedidos de cada uma */}
+        {visao === "producao" && paraProducao.length > 0 && (
+          <div className="mb-3 rounded-2xl border border-violet-200 bg-violet-50/60 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <h3 className="text-sm font-semibold text-violet-900 inline-flex items-center gap-1.5">
+                <Scissors className="size-4" /> O que produzir: {pecasNaProducao} peça{pecasNaProducao === 1 ? "" : "s"}
+              </h3>
+              <a
+                href="/folha-de-producao"
+                target="_blank"
+                rel="noopener"
+                className="inline-flex items-center gap-1.5 rounded-full bg-violet-700 hover:bg-violet-800 text-white text-xs font-medium px-3.5 py-2 transition active:scale-[0.98]"
+              >
+                <Printer className="size-3.5" /> Imprimir lista para a produção
+              </a>
+            </div>
+            <ul className="mt-2.5 divide-y divide-violet-200/70">
+              {paraProducao.map((p) => (
+                <li key={p.chave} className="py-2 flex items-start gap-3">
+                  <span className="shrink-0 min-w-9 text-center rounded-lg bg-white border border-violet-200 text-violet-900 text-sm font-semibold tabular-nums px-1.5 py-0.5">{p.quantidade}×</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-slate-900">
+                      {p.rotulo} {p.detalhe && <span className="font-normal text-slate-600">· {p.detalhe}</span>}
+                    </div>
+                    <div className="text-xs text-gray-600 mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                      {p.pedidos.map((o) => (
+                        <Link key={o.id} href={`/separacao/${o.id}`} className="hover:underline text-violet-800">
+                          {o.numero} {o.cliente} ({o.quantidade})
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {lista.length === 0 ? (
           <div className="rounded-2xl border border-slate-200/70 bg-white">
             <EmptyState
@@ -313,7 +361,9 @@ export function SeparacaoView({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-[15px] font-semibold tracking-tight tabular-nums text-slate-900">{l.numero}</span>
                           <span className="text-[15px] text-slate-800 truncate">{l.cliente}</span>
-                          {separado && l.naLoja ? (
+                          {l.producao?.soFaltaEla ? (
+                            <span className="text-[11px] rounded-full bg-violet-50 text-violet-700 px-2 py-0.5">aguardando produção</span>
+                          ) : separado && l.naLoja ? (
                             <span className="text-[11px] rounded-full bg-amber-50 text-amber-700 px-2 py-0.5">aguardando envio</span>
                           ) : (
                             <span className="text-[11px] rounded-full bg-gray-100 text-gray-600 px-2 py-0.5">{l.status}</span>
@@ -348,7 +398,7 @@ export function SeparacaoView({
                           )}
                         </div>
                       </div>
-                      {separado ? (
+                      {separado && !l.producao ? (
                         <Link
                           href={`/pedidos/${l.id}`}
                           className="shrink-0 inline-flex items-center gap-0.5 rounded-full text-xs font-medium text-brand-700 hover:bg-brand-50 px-3 py-1.5 transition"
@@ -361,10 +411,21 @@ export function SeparacaoView({
                           className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-brand-50 hover:bg-brand-600 text-brand-700 hover:text-white text-xs font-semibold px-3.5 py-2 transition active:scale-[0.97]"
                         >
                           <ScanBarcode className="size-4" />
-                          Separar
+                          {l.producao?.soFaltaEla ? "Chegou? Conferir" : "Separar"}
                         </Link>
                       )}
                     </div>
+                    {/* RN-116 — as peças deste pedido que estão na produção, sempre à vista */}
+                    {l.producao && (
+                      <div className="mt-2.5 rounded-xl bg-violet-50 text-violet-900 text-xs px-3 py-2 flex items-start gap-2">
+                        <Scissors className="size-3.5 mt-0.5 shrink-0" />
+                        <span>
+                          <b>Na produção ({l.producao.total}):</b>{" "}
+                          {l.producao.pecas.map((p) => `${p.quantidade}× ${[p.rotulo, p.detalhe].filter(Boolean).join(" · ")}`).join("; ")}
+                          {l.producao.soFaltaEla ? " — só falta ela para concluir." : " — ainda há outras peças para separar."}
+                        </span>
+                      </div>
+                    )}
                     {/* o plano só se edita enquanto o pacote está na loja */}
                     {l.naLoja && (
                       <PlanoDeEnvio

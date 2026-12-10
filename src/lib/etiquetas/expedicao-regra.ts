@@ -212,6 +212,8 @@ export function fraseDaMudanca(
  * que abre 2 é o defeito que a casa já pagou caro).
  *   • separar    — pago, na loja, ainda não separado
  *   • aguardando — já separado, ainda na loja (falta despachar)
+ *   • producao   — na loja, com peça passada para a produção
+ *                  (RN-116); o que SÓ espera a produção sai de "separar"
  *   • hoje       — na loja com a previsão para hoje ou já vencida
  *   • parados    — na loja, pago há 2 dias úteis ou mais
  *   • enviados   — separado e já SAIU de verdade (a conferência dos últimos
@@ -219,7 +221,7 @@ export function fraseDaMudanca(
  *                  não está na loja e também não saiu: não entra em visão
  *                  nenhuma — chamá-lo de "enviado" seria mentira
  */
-export const VISOES = ["separar", "aguardando", "hoje", "parados", "enviados"] as const;
+export const VISOES = ["separar", "producao", "aguardando", "hoje", "parados", "enviados"] as const;
 export type Visao = (typeof VISOES)[number];
 
 export type LinhaParaVisao = {
@@ -229,12 +231,19 @@ export type LinhaParaVisao = {
   /** enviado, entregue ou entregue a receber — NÃO é o avesso de `naLoja` */
   saiu: boolean;
   previsaoEnvio: string | null;
+  /** RN-116 — peças passadas para a produção: quantas, e se só falta ela */
+  producao?: { total: number; soFaltaEla: boolean } | null;
 };
 
 export function pertenceAVisao(l: LinhaParaVisao, visao: Visao, agora: Date = new Date()): boolean {
   switch (visao) {
     case "separar":
-      return l.naLoja && !l.separadoEm;
+      // o pedido que SÓ espera a produção não tem o que separar agora (RN-116)
+      return l.naLoja && !l.separadoEm && !l.producao?.soFaltaEla;
+    case "producao":
+      // tem peça na produção — inclusive o que ainda tem outras peças para separar
+      // (o separado antes e aberto de novo também: a peça passada ali não pode sumir)
+      return l.naLoja && (l.producao?.total ?? 0) > 0;
     case "aguardando":
       return l.naLoja && Boolean(l.separadoEm);
     case "hoje": {
@@ -249,7 +258,30 @@ export function pertenceAVisao(l: LinhaParaVisao, visao: Visao, agora: Date = ne
 }
 
 export function contarVisoes(linhas: LinhaParaVisao[], agora: Date = new Date()): Record<Visao, number> {
-  const conta = { separar: 0, aguardando: 0, hoje: 0, parados: 0, enviados: 0 };
+  const conta = { separar: 0, producao: 0, aguardando: 0, hoje: 0, parados: 0, enviados: 0 };
   for (const l of linhas) for (const v of VISOES) if (pertenceAVisao(l, v, agora)) conta[v]++;
   return conta;
+}
+
+/**
+ * AS PEÇAS QUE A PRODUÇÃO PRECISA FAZER, somadas (RN-116): a mesma peça em
+ * três pedidos é UMA linha com o total e os pedidos a que pertence — é o que
+ * a confecção lê. A folha impressa usa a mesma função.
+ */
+export function somarParaProducao(linhas: {
+    id: string;
+    numero: string;
+    cliente: string;
+    producao: { pecas: { variantId: string; rotulo: string; detalhe: string; quantidade: number }[] } | null;
+  }[]) {
+  const porPeca = new Map<string, { chave: string; rotulo: string; detalhe: string; quantidade: number; pedidos: { id: string; numero: string; cliente: string; quantidade: number }[] }>();
+  for (const l of linhas) {
+    for (const p of l.producao?.pecas ?? []) {
+      const atual = porPeca.get(p.variantId) ?? { chave: p.variantId, rotulo: p.rotulo, detalhe: p.detalhe, quantidade: 0, pedidos: [] };
+      atual.quantidade += p.quantidade;
+      atual.pedidos.push({ id: l.id, numero: l.numero, cliente: l.cliente, quantidade: p.quantidade });
+      porPeca.set(p.variantId, atual);
+    }
+  }
+  return [...porPeca.values()].sort((a, b) => `${a.rotulo} ${a.detalhe}`.localeCompare(`${b.rotulo} ${b.detalhe}`, "pt-BR"));
 }

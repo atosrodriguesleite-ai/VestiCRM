@@ -17,9 +17,12 @@ import {
   definirNaMao,
   lerItensDaSeparacao,
   mesclarComGravado,
+  passarParaProducao,
   podeConcluir,
+  producaoDoPedido,
   resumoDaSeparacao,
   type ItemDaSeparacao,
+  type PecaParaProducao,
   type ResultadoDoBipe,
   STATUS_NA_FILA,
 } from "./separacao-regra";
@@ -62,6 +65,11 @@ export type PedidoNaFila = {
    * está na loja e também não saiu — contá-lo como "enviado" seria mentira.
    */
   saiu: boolean;
+  /**
+   * RN-116 — peças deste pedido PASSADAS PARA A PRODUÇÃO (da separação em
+   * andamento): quais, quantas e se só falta ela chegar. Nulo sem nada lá.
+   */
+  producao: { pecas: PecaParaProducao[]; total: number; soFaltaEla: boolean } | null;
 };
 
 /** Teto da fila: acima disso a tela DIZ que cortou (nunca esconde em silêncio). */
@@ -80,14 +88,39 @@ const selecao = {
   transportadoraPrevista: true,
   customer: { select: { name: true, city: true, state: true, cnpj: true, stateRegistration: true } },
   seller: { select: { name: true } },
-  items: { select: { quantity: true } },
+  items: { select: { quantity: true, variantId: true } },
   shipping: { select: { city: true, state: true, meOrderId: true, meCarrier: true, meService: true, meStatus: true, trackingCode: true, nfeKey: true } },
   separacoes: {
     where: { concluidaEm: null, descartadaEm: null },
-    select: { iniciadaEm: true, userId: true, user: { select: { name: true } } },
+    select: { iniciadaEm: true, userId: true, itens: true, user: { select: { name: true } } },
     take: 1,
   },
 } as const;
+
+/**
+ * O que o pedido tem na produção AGORA (RN-116): o gravado na separação em
+ * andamento, cortado pelo pedido de hoje (a peça tirada do pedido some; a
+ * quantidade diminuída corta) — a mesma mescla da tela do bipe, sem
+ * precisar dos nomes de novo (vêm do gravado).
+ */
+function producaoDaLinha(
+  itensDoPedido: { quantity: number; variantId: string | null }[],
+  gravado: string | null | undefined
+): PedidoNaFila["producao"] {
+  const gravados = lerItensDaSeparacao(gravado);
+  if (!gravados.some((g) => (g.producao ?? 0) > 0)) return null;
+  const pedidas = new Map<string, number>();
+  for (const i of itensDoPedido) {
+    // toda variação nasce com código de barras (RN-059, gatilho do banco): buscar o código aqui seria um join por item da fila inteira
+    if (i.variantId) pedidas.set(i.variantId, (pedidas.get(i.variantId) ?? 0) + i.quantity);
+  }
+  const porId = new Map(gravados.map((g) => [g.variantId, g]));
+  const hoje: ItemDaSeparacao[] = [...pedidas].map(([variantId, pedida]) => {
+    const g = porId.get(variantId);
+    return { variantId, rotulo: g?.rotulo ?? "", detalhe: g?.detalhe ?? "", codigo: g?.codigo ?? "", pedida, bipada: 0, falta: 0 };
+  });
+  return producaoDoPedido(mesclarComGravado(hoje, gravados));
+}
 
 type PedidoLido = Prisma.OrderGetPayload<{ select: typeof selecao }>;
 
@@ -124,6 +157,10 @@ function linha(p: PedidoLido, quemVe: string): PedidoNaFila {
       : null,
     naLoja: (STATUS_NA_FILA as readonly string[]).includes(p.status),
     saiu: STATUS_QUE_SAIU.has(p.status),
+    // enquanto o pedido está na loja e tem separação EM ANDAMENTO — inclusive a
+    // do pedido separado antes e aberto de novo: a peça passada ali também
+    // precisa aparecer (achado da revisão)
+    producao: (STATUS_NA_FILA as readonly string[]).includes(p.status) ? producaoDaLinha(p.items, p.separacoes[0]?.itens) : null,
   };
 }
 
@@ -357,6 +394,32 @@ async function garantirAtiva(
 }
 
 /**
+ * A LINHA SAIU DA PRODUÇÃO POR OUTRA PORTA (RN-116): a peça chegou e foi
+ * conferida (bipe ou mão), ou alguém decidiu que o pacote sai sem ela. Fica
+ * no histórico do pedido — sem isso ele dizia "passou para a produção" e
+ * mais nada, e quem lê achava que a peça ainda estava sendo feita (achado da
+ * revisão). Uma linha quando a produção daquela peça ZERA, não a cada bipe.
+ */
+async function anotarSaidaDaProducao(
+  tx: Prisma.TransactionClient,
+  user: SessionUser,
+  orderId: string,
+  antes: ItemDaSeparacao | undefined,
+  depois: ItemDaSeparacao | undefined,
+  como: string
+) {
+  if (!antes || !depois || (antes.producao ?? 0) === 0 || (depois.producao ?? 0) > 0) return;
+  await tx.orderEvent.create({
+    data: {
+      orderId,
+      type: "SEPARACAO",
+      description: `Saiu da produção: ${antes.producao}× ${`${antes.rotulo} ${antes.detalhe}`.trim()} — ${como} (${user.name})`,
+      userId: user.id,
+    },
+  });
+}
+
+/**
  * REGISTRAR UM BIPE no servidor (a segunda tranca, RN-060): a mesma regra
  * do navegador, sobre o que está gravado. Quem bipa vira o responsável da
  * separação ativa (assume).
@@ -380,6 +443,7 @@ export async function registrarBipe(
         where: { id: ativa.id },
         data: { itens: JSON.stringify(aplicarBipe(aberta.itens, r)), userId: user.id },
       });
+      await anotarSaidaDaProducao(tx, user, orderId, aberta.itens[r.indice], r.item, "a peça chegou e foi bipada");
     }
     return r;
   });
@@ -403,7 +467,63 @@ export async function registrarFalta(
     const itens = declararFalta(aberta.itens, variantId, falta);
     const ativa = await garantirAtiva(tx, user, orderId, aberta);
     await tx.separacao.update({ where: { id: ativa.id }, data: { itens: JSON.stringify(itens), userId: user.id } });
+    await anotarSaidaDaProducao(tx, user, orderId, aberta.itens.find((i) => i.variantId === variantId), itens.find((i) => i.variantId === variantId), "o pacote vai sair sem ela");
     return { ok: true };
+  });
+}
+
+/**
+ * PASSAR PARA A PRODUÇÃO (RN-116): a peça não está na arara e a confecção
+ * vai fazer. Pela MESMA porta do bipe e da falta — trava por pedido, pedido
+ * ainda na fila, carimbo visto —, a quantidade é cortada no servidor, e o
+ * que mudou vai para o histórico do pedido com quem mudou (na mesma
+ * transação). O pedido NÃO conclui enquanto houver peça lá: ele espera.
+ * Quem passa assume a separação (é quem está cuidando do pedido).
+ */
+export async function registrarProducao(
+  user: SessionUser,
+  orderId: string,
+  variantId: string,
+  quantidade: number,
+  carimboVisto?: string | null
+): Promise<{ ok: true; item: ItemDaSeparacao } | RecusaDaSeparacao> {
+  const pedido = await db.order.findFirst({ where: { ...orderScope(user), id: orderId }, select: { id: true } });
+  if (!pedido) return { erro: "Pedido não encontrado." };
+  return db.$transaction(async (tx) => {
+    await travarPedido(tx, orderId);
+    const aberta = await separacaoAberta(tx, user, orderId, carimboVisto);
+    if ("erro" in aberta) return aberta;
+    const antes = aberta.itens.find((i) => i.variantId === variantId);
+    if (!antes) return { erro: "Essa peça não está no pedido." };
+    const eraNaProducao = antes.producao ?? 0;
+    let itens = passarParaProducao(aberta.itens, variantId, quantidade);
+    let item = itens.find((i) => i.variantId === variantId)!;
+    const ficou = item.producao ?? 0;
+    if (ficou === eraNaProducao && item.falta === antes.falta) return { ok: true, item };
+    // a data é de quando a linha ENTROU na produção (mudar a quantidade não a renova)
+    if (ficou > 0 && !item.producaoEm) {
+      itens = itens.map((i) => (i.variantId === variantId ? { ...i, producaoEm: new Date().toISOString() } : i));
+      item = itens.find((i) => i.variantId === variantId)!;
+    }
+    const ativa = await garantirAtiva(tx, user, orderId, aberta);
+    await tx.separacao.update({ where: { id: ativa.id }, data: { itens: JSON.stringify(itens), userId: user.id } });
+    if (ficou !== eraNaProducao) {
+      const nome = `${item.rotulo} ${item.detalhe}`.trim();
+      await tx.orderEvent.create({
+        data: {
+          orderId,
+          type: "SEPARACAO",
+          description:
+            ficou === 0
+              ? `${user.name} tirou da produção: ${nome} (eram ${eraNaProducao})`
+              : eraNaProducao === 0
+                ? `${user.name} passou para a PRODUÇÃO: ${ficou}× ${nome} — não tinha na arara; o pedido espera a peça`
+                : `${user.name} mudou o que está na produção: ${ficou}× ${nome} (eram ${eraNaProducao})`,
+          userId: user.id,
+        },
+      });
+    }
+    return { ok: true, item };
   });
 }
 
@@ -436,6 +556,7 @@ export async function registrarNaMao(
     if ((item.naMao ?? 0) !== (antes.naMao ?? 0)) {
       const ativa = await garantirAtiva(tx, user, orderId, aberta);
       await tx.separacao.update({ where: { id: ativa.id }, data: { itens: JSON.stringify(itens), userId: user.id } });
+      await anotarSaidaDaProducao(tx, user, orderId, antes, item, "a peça chegou e foi conferida na mão");
     }
     return { ok: true, item };
   });
@@ -473,7 +594,9 @@ export async function concluirSeparacao(
       const r = resumoDaSeparacao(itens);
       return {
         erro:
-          r.faltamBipar > 0
+          r.producao > 0
+            ? `Este pedido ainda espera ${r.producao} peça(s) da produção${r.faltamBipar > r.producao ? ` e tem mais ${r.faltamBipar - r.producao} para conferir` : ""}. Quando chegarem, bipe ou marque; se o pacote vai sair sem elas, mude para "sai sem ela" na linha.`
+            : r.faltamBipar > 0
             ? `O servidor confirmou ${r.bipadas + r.naMao} de ${r.pedidas} peças; ainda faltam ${r.faltamBipar}. Bipe ou marque o que falta, ou declare a falta na linha.`
             : "Este pedido não tem peça para conferir.",
       } as const;
@@ -555,7 +678,10 @@ export async function concluirSeparacao(
   // NINGUÉM MAIS está separando (abrir sozinho o pedido da colega faria o
   // primeiro bipe assumir a separação dela — achado da revisão). Uma
   // consulta só, com o recorte de quem vê (RN-007).
-  const proximo = await db.order.findFirst({
+  // e que não esteja só ESPERANDO A PRODUÇÃO (RN-116): ali não há o que
+  // separar agora — os candidatos são lidos em lote e o primeiro com
+  // trabalho de verdade ganha
+  const candidatos = await db.order.findMany({
     where: {
       ...orderScope(user),
       id: { not: orderId },
@@ -564,9 +690,17 @@ export async function concluirSeparacao(
       items: { some: {} },
       separacoes: { none: { concluidaEm: null, descartadaEm: null, userId: { not: user.id } } },
     },
-    select: { id: true, number: true, customer: { select: { name: true } } },
+    select: {
+      id: true,
+      number: true,
+      customer: { select: { name: true } },
+      items: selecao.items,
+      separacoes: { where: { concluidaEm: null, descartadaEm: null }, select: { itens: true }, take: 1 },
+    },
     orderBy: [{ paidAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
+    take: 200,
   });
+  const proximo = candidatos.find((c) => !producaoDaLinha(c.items, c.separacoes[0]?.itens)?.soFaltaEla);
   const saida = { ...resultado, proximo: proximo ? { id: proximo.id, numero: orderNumber(proximo.number), cliente: proximo.customer.name } : null };
   // toda transição de status passa pela porta do Financeiro (RN-033) — de
   // pago para separação ela não muda dinheiro, mas a régua é "toda"

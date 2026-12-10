@@ -15,6 +15,8 @@ import {
   lerPrevisaoDeEnvio,
   lerTransportadora,
   contarVisoes,
+  somarParaProducao,
+  VISOES,
   nivelDaEspera,
   pertenceAVisao,
   pagoHoje,
@@ -286,15 +288,49 @@ describe("RN-115: as portas e a folha", () => {
       l({ naLoja: false, saiu: false, separadoEm: "2026-12-09T15:00:00.000Z" }),
     ];
     const conta = contarVisoes(linhas, AGORA);
-    expect(conta).toEqual({ separar: 4, aguardando: 1, hoje: 2, parados: 1, enviados: 1 });
-    for (const v of ["separar", "aguardando", "hoje", "parados", "enviados"] as const)
+    expect(conta).toEqual({ separar: 4, producao: 0, aguardando: 1, hoje: 2, parados: 1, enviados: 1 });
+    for (const v of VISOES)
       expect(linhas.filter((x) => pertenceAVisao(x, v, AGORA)).length).toBe(conta[v]);
     // o que já saiu não é "parado" nem "sai hoje", por mais velho que seja
     expect(pertenceAVisao(linhas[5], "parados", AGORA)).toBe(false);
     expect(pertenceAVisao(linhas[5], "hoje", AGORA)).toBe(false);
     // o cancelado depois de separado não entra em visão nenhuma
-    for (const v of ["separar", "aguardando", "hoje", "parados", "enviados"] as const)
-      expect(pertenceAVisao(linhas[6], v, AGORA)).toBe(false);
+    for (const v of VISOES) expect(pertenceAVisao(linhas[6], v, AGORA)).toBe(false);
+  });
+
+  // RN-116 (o guardião declarado é etiquetas-separacao.test.ts)
+  it("RN-116: o pedido que SÓ espera a produção sai de 'A separar'; o que ainda tem peça para separar fica nas duas", () => {
+    const l = (producao: { total: number; soFaltaEla: boolean } | null, x: object = {}) => ({
+      pagoEm: "2026-12-10T12:00:00.000Z",
+      separadoEm: null as string | null,
+      naLoja: true,
+      saiu: false,
+      previsaoEnvio: null,
+      producao,
+      ...x,
+    });
+    const soEspera = l({ total: 4, soFaltaEla: true });
+    const aindaSepara = l({ total: 2, soFaltaEla: false });
+    expect(pertenceAVisao(soEspera, "separar", AGORA)).toBe(false);
+    expect(pertenceAVisao(soEspera, "producao", AGORA)).toBe(true);
+    expect(pertenceAVisao(aindaSepara, "separar", AGORA)).toBe(true);
+    expect(pertenceAVisao(aindaSepara, "producao", AGORA)).toBe(true);
+    expect(pertenceAVisao(l(null), "producao", AGORA)).toBe(false);
+    // separado antes e aberto de novo: a peça passada ali também aparece
+    expect(pertenceAVisao(l({ total: 1, soFaltaEla: false }, { separadoEm: "2026-12-09T15:00:00.000Z" }), "producao", AGORA)).toBe(true);
+    // saiu da loja (cancelado): não está em produção para ninguém
+    expect(pertenceAVisao(l({ total: 4, soFaltaEla: true }, { naLoja: false }), "producao", AGORA)).toBe(false);
+    expect(contarVisoes([soEspera, aindaSepara, l(null)], AGORA)).toMatchObject({ separar: 2, producao: 2 });
+    // a mesma peça em dois pedidos é UMA linha, com o total e os pedidos
+    const soma = somarParaProducao([
+      { id: "a", numero: "#10", cliente: "Ana", producao: { pecas: [{ variantId: "v1", rotulo: "Regata", detalhe: "Preto · M", quantidade: 4 }] } },
+      { id: "b", numero: "#11", cliente: "Bia", producao: { pecas: [{ variantId: "v1", rotulo: "Regata", detalhe: "Preto · M", quantidade: 3 }, { variantId: "v0", rotulo: "Baby Look", detalhe: "Azul · P", quantidade: 1 }] } },
+      { id: "c", numero: "#12", cliente: "Cris", producao: null },
+    ]);
+    expect(soma.map((p) => [p.rotulo, p.quantidade, p.pedidos.map((o) => `${o.numero}:${o.quantidade}`).join(",")])).toEqual([
+      ["Baby Look", 1, "#11:1"],
+      ["Regata", 7, "#10:4,#11:3"],
+    ]);
   });
 
   it("a tela (navegador) importa só a regra pura, nunca o arquivo com banco", () => {

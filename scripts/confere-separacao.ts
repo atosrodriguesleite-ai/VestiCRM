@@ -7,7 +7,7 @@
  */
 import { db } from "@/lib/db";
 import type { SessionUser } from "@/lib/auth";
-import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta, registrarNaMao } from "@/lib/etiquetas/separacao";
+import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta, registrarNaMao, registrarProducao } from "@/lib/etiquetas/separacao";
 import { pacoteMudou } from "@/lib/etiquetas/separacao-regra";
 import { dadosDeEnvioDoPedido } from "@/lib/etiquetas/imprimir";
 import { sincronizarPedidoNoFinanceiro } from "@/lib/financeiro/porta-vendas";
@@ -295,6 +295,75 @@ async function main() {
   await db.order.update({ where: { id: cancM.id }, data: { status: "CANCELADO" } });
   const rC = await registrarNaMao(sAdmin, cancM.id, vG.id, true);
   check("na mão: pedido CANCELADO não aceita marcação nem cria separação", "erro" in rC && (await db.separacao.count({ where: { orderId: cancM.id } })) === 0);
+
+  // RN-116 — PASSAR PARA A PRODUÇÃO: "preciso de 8 e só tenho 4; as outras a confecção faz"
+  const prod = await mk(30, "PAGO", { paidAt: new Date(Date.now() - 7200_000) });
+  await item(prod.id, vM.id, 8);
+  await item(prod.id, vG.id, 1);
+  await registrarNaMao(sLara, prod.id, vM.id, 4);
+  const pr1 = await registrarProducao(sLara, prod.id, vM.id, 99);
+  check("producao: o servidor corta no que não foi conferido (4 de 8)", "ok" in pr1 && pr1.item.producao === 4 && !!pr1.item.producaoEm);
+  const filaP1 = await filaDeSeparacao(sLara);
+  const naFila1 = filaP1.aSeparar.find((x) => x.id === prod.id);
+  check("producao: a fila mostra a peça, a quantidade e que AINDA há o que separar", naFila1?.producao?.total === 4 && naFila1.producao.pecas[0].rotulo === "Vestido" && naFila1.producao.pecas[0].detalhe === "Azul · M" && naFila1.producao.soFaltaEla === false);
+  await registrarNaMao(sLara, prod.id, vG.id, true);
+  const naFila2 = (await filaDeSeparacao(sLara)).aSeparar.find((x) => x.id === prod.id);
+  check("producao: com o resto conferido, SÓ FALTA ELA", naFila2?.producao?.soFaltaEla === true);
+  const naoConclui = await concluirSeparacao(sLara, prod.id, [{ variantId: vM.id, falta: 4 }]);
+  check("producao: o pedido NÃO conclui enquanto espera (nem com a falta mandada pela tela)", "erro" in naoConclui && /produção/.test(naoConclui.erro));
+  check("producao: e segue sem carimbo, no status de antes", (await db.order.findUnique({ where: { id: prod.id } }))?.separadoEm === null);
+  const evPr = await db.orderEvent.findMany({ where: { orderId: prod.id, type: "SEPARACAO" } });
+  check("producao: o histórico diz quem passou, quantas e qual peça", evPr.some((e) => e.description.includes("Lara passou para a PRODUÇÃO: 4× Vestido Azul · M")));
+  // o próximo da bancada não é o pedido que só espera a produção
+  const antesDele = await mk(31, "PAGO", { paidAt: new Date(Date.now() - 3600_000) });
+  await item(antesDele.id, vG.id, 1);
+  const outroP = await mk(32, "PAGO", { paidAt: new Date(Date.now() - 1800_000) });
+  await item(outroP.id, vG.id, 1);
+  await registrarNaMao(sLara, antesDele.id, vG.id, true);
+  const okAntes = await concluirSeparacao(sLara, antesDele.id, []);
+  check("producao: 'o próximo' pula o pedido que só espera a produção", "ok" in okAntes && okAntes.proximo?.id !== prod.id && okAntes.proximo !== null);
+  // a peça chegou: 1 pelo leitor, 2 na mão — saem da produção sozinhas
+  const codM = (await db.productVariant.findUnique({ where: { id: vM.id } }))!.barcode!;
+  await registrarBipe(sLara, prod.id, codM);
+  await registrarNaMao(sLara, prod.id, vM.id, 6);
+  const meio = await abrirSeparacao(sLara, prod.id);
+  const linhaM = "itens" in meio ? meio.itens.find((i) => i.variantId === vM.id) : null;
+  check("producao: conferir a peça que chegou tira da produção sozinha (resta 1)", linhaM?.bipada === 1 && linhaM.naMao === 6 && linhaM.producao === 1);
+  // a última não vem: muda para "sai sem ela" — a falta toma o lugar da produção
+  await registrarFalta(sLara, prod.id, vM.id, 1);
+  const okPr = await concluirSeparacao(sLara, prod.id, [{ variantId: vM.id, falta: 1 }]);
+  check("producao: com a última em falta, conclui (1 bipada, 7 na mão, 1 falta)", "ok" in okPr && okPr.pecas === 1 && okPr.naMao === 7 && okPr.faltas === 1);
+  const depois = (await filaDeSeparacao(sLara)).separados.find((x) => x.id === prod.id);
+  check("producao: concluído, não há mais nada na produção", !!depois && depois.producao === null);
+  const evSaida = await db.orderEvent.findMany({ where: { orderId: prod.id, type: "SEPARACAO" } });
+  check("producao: o histórico diz que a última saiu da produção porque o pacote vai sem ela", evSaida.some((e) => e.description.includes("Saiu da produção: 1× Vestido Azul · M") && e.description.includes("sair sem ela")));
+  // pedido JÁ SEPARADO e aberto de novo: a peça passada ali aparece na fila
+  const pr3 = await registrarProducao(sLara, prod.id, vM.id, 2, "ok" in okPr ? (await db.order.findUnique({ where: { id: prod.id } }))!.separadoEm!.toISOString() : null);
+  const reaberto = (await filaDeSeparacao(sLara)).separados.find((x) => x.id === prod.id);
+  check("producao: em pedido já separado e aberto de novo, a peça passada aparece", "ok" in pr3 && reaberto?.producao?.total === 2);
+  const chegou = await registrarNaMao(sLara, prod.id, vM.id, true, reaberto!.separadoEm!.toISOString());
+  check("producao: o toque fecha só o que está sem destino (6), as 2 seguem na produção", "ok" in chegou && chegou.item.naMao === 6 && chegou.item.producao === 2);
+  await registrarNaMao(sLara, prod.id, vM.id, true, reaberto!.separadoEm!.toISOString());
+  const evCheg = await db.orderEvent.findMany({ where: { orderId: prod.id, type: "SEPARACAO" } });
+  check("producao: quando chega e é conferida na mão, o histórico diz", evCheg.some((e) => e.description.includes("Saiu da produção: 2× Vestido Azul · M") && e.description.includes("conferida na mão")));
+  // tirar da produção à mão, e pedido cancelado
+  const prod2 = await mk(33, "PAGO", { paidAt: new Date() });
+  await item(prod2.id, vR.id, 2);
+  await registrarProducao(sLara, prod2.id, vR.id, 2);
+  const tirou = await registrarProducao(sLara, prod2.id, vR.id, 0);
+  const evT = await db.orderEvent.findMany({ where: { orderId: prod2.id, type: "SEPARACAO" } });
+  check("producao: zero tira, e o histórico diz", "ok" in tirou && !tirou.item.producao && evT.some((e) => e.description.includes("tirou da produção")));
+  await registrarProducao(sLara, prod2.id, vR.id, 2);
+  check("producao: pedido de colega (RN-007) é recusado", "erro" in (await registrarProducao(sessao({ ...outra, role: "SELLER" }), prod2.id, vR.id, 1)));
+  await db.$transaction(async (tx) => {
+    await tx.order.update({ where: { id: prod2.id }, data: { status: "CANCELADO" } });
+    await descartarSeparacaoAtiva(tx, loja.id, prod2.id);
+  });
+  const rCanc = await registrarProducao(sAdmin, prod2.id, vR.id, 1);
+  check("producao: pedido CANCELADO não aceita, e some da lista de produção", "erro" in rCanc);
+  await db.order.update({ where: { id: prod2.id }, data: { status: "PAGO" } });
+  const voltou = (await filaDeSeparacao(sAdmin)).aSeparar.find((x) => x.id === prod2.id);
+  check("producao: restaurado, o rascunho descartado não traz a produção de volta", !!voltou && voltou.producao === null);
 
   await db.company.delete({ where: { id: loja.id } });
 }

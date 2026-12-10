@@ -4560,6 +4560,81 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   linha em jsdom) e `separacao-view.test.tsx` (a tela: cada cartão abre a
   lista com o número que mostra, o pedido que veio nas duas consultas
   aparece uma vez, e "o próximo" não pula o que a própria pessoa começou).
+  **RN-116 · PEÇA QUE NÃO TEM NA ARARA VAI PARA A PRODUÇÃO: O PEDIDO ESPERA,
+  E A PEÇA FICA À VISTA COM O PEDIDO A QUE PERTENCE** (`passarParaProducao`,
+  `comProducaoNoTeto`, `producaoDoPedido` em `lib/etiquetas/separacao-regra.ts`;
+  `registrarProducao` em `lib/etiquetas/separacao.ts`, rota
+  `/api/etiquetas/separacao/[orderId]/producao`; visão `producao` e
+  `somarParaProducao` em `lib/etiquetas/expedicao-regra.ts`; cartão "Para
+  produção" em `separacao/separacao-view.tsx`; página `/folha-de-producao`,
+  10/12/2026): pedido do dono com o print do pedido de 150 regatas — *"nem
+  sempre tenho todas as peças; as que não têm estoque precisam ser passadas
+  para produção, e queria que essas peças ficassem à vista, vinculadas ao
+  pedido a que pertencem"*. Antes só havia a FALTA ("não tem na arara" = o
+  pacote sai incompleto). Decidido com ele, em duas respostas: **o pedido
+  ESPERA a produção** (nada sai incompleto sem alguém decidir) e **a lista
+  mora na Separação** (vale para toda loja com o módulo, com ou sem o módulo
+  Produção). Seis réguas: (1) **a linha ganha um terceiro destino**
+  (`ItemDaSeparacao.producao`): na linha, "não tem na arara" abre a
+  quantidade e DOIS botões — **"vai para produção"** (a confecção faz, o
+  pedido espera) e **"sai sem ela"** (a falta de sempre, RN-060); Enter no
+  campo não escolhe por ninguém; (2) **a peça na produção NÃO fecha a
+  linha**: `resolvidas` não a conta, então `podeConcluir` segue falso e o
+  servidor recusa a conclusão dizendo quantas peças o pedido espera — e a
+  falta mandada pela tela na conclusão **não engole** o que o servidor tem na
+  produção (`conciliarContagens`); (3) **ninguém dá baixa na lista**: a
+  produção cabe só no que está ABERTO (`comProducaoNoTeto`, por onde toda
+  função da linha passa) — a peça que chega e é bipada ou conferida na mão
+  sai da produção sozinha, e a que vira falta também; produção e falta cedem
+  o lugar uma à outra sem passar da linha; **o toque na linha com peça na
+  produção fecha só o que está SEM destino** ("26 na arara, 4 a confecção
+  faz" não vira 30 conferidas), e quando só resta a produção o toque quer
+  dizer "chegou" — **e pergunta antes** (um esbarrão no celular tiraria a
+  peça da lista da confecção sem ninguém ver, achado da revisão); (4) **a
+  porta é a da Separação** (`registrarProducao`):
+  toda a equipe com o módulo, só o pedido que a pessoa enxerga
+  (RN-007/RN-013), sob a MESMA trava por pedido, o mesmo "pedido ainda na
+  fila" e o mesmo carimbo visto do bipe; a quantidade é cortada no servidor;
+  quem passa assume a separação; **o histórico do pedido diz quem passou,
+  quantas e qual peça** (e quem tirou ou mudou), na mesma transação — e
+  também quando a linha **sai da produção por outra porta**
+  (`anotarSaidaDaProducao`: chegou e foi bipada, chegou e foi conferida na
+  mão, ou o pacote vai sair sem ela), uma linha quando a produção daquela
+  peça zera, não a cada bipe; a data
+  em que a linha entrou na produção fica gravada (`producaoEm`); (5) **fica
+  À VISTA**: o cartão **"Para produção"** no topo da Separação conta os
+  pedidos com peça lá e abre o quadro **"O que produzir"** — somado por peça
+  (cor × tamanho), com cada pedido que a espera e quantas (link para o
+  pedido) — e os pedidos; todo cartão de pedido com peça na produção mostra
+  a faixa violeta com as peças, em qualquer visão; o pedido que **SÓ espera a
+  produção** (tudo o mais tem destino, `soFaltaEla`) **sai de "A separar"**,
+  ganha o selo "aguardando produção" e não é oferecido pelo "Separar o
+  próximo" nem pelo modo bancada; o que ainda tem peça para separar aparece
+  nos dois cartões; a régua é UMA (`pertenceAVisao`/`contarVisoes`, o número
+  do cartão é o da lista); (6) **a lista se imprime** (`/folha-de-producao`,
+  A4 em pé, fora da área com menu, porteira da Separação): "o que fazer"
+  somado por peça, com os pedidos e a coluna "pronto" em branco, e "o que
+  cada pedido espera". **O plano é derivado, nunca copiado**: o que está na
+  produção é lido da separação em andamento, cortado pelo pedido de HOJE
+  (peça tirada do pedido some; quantidade diminuída corta), e some com ela —
+  pedido cancelado ou devolvido a orçamento descarta o rascunho (RN-060) e a
+  peça sai da lista; restaurado, não volta. O pedido **já separado e
+  aberto de novo** com peça passada para a produção também aparece no
+  cartão e na folha (a régua é "na loja, com separação em andamento", não
+  "sem carimbo" — achado da revisão). **Limites ditos**: é LISTA, não
+  ordem de produção — não cria corte nem lote no módulo Produção, não mexe
+  em estoque e não avisa ninguém no sino (o histórico do pedido e a tela são
+  o aviso; a vendedora vê no histórico); o status do pedido não muda (segue
+  "Pago"); a produção não tem prazo nem "pronto" próprio — quem tira a peça
+  da lista é a conferência dela no pedido; a peça sem código de barras
+  (apagada do cadastro) não tem linha e não vai para a produção por aqui; e
+  a fila olha os 500 pedidos mais antigos (a tela e a folha dizem quando
+  cortou). Guardado em `etiquetas-separacao.test.ts` (a regra),
+  `expedicao.test.ts` (as visões e a soma), `separar-view.test.tsx` e
+  `separacao-view.test.tsx` (as telas em jsdom) e provado contra o Postgres
+  local (`scripts/confere-separacao.ts`, bloco "producao": o corte no
+  servidor, a fila, o pedido que não conclui, o próximo que pula, a peça que
+  chega, a troca por falta, o cancelado e o restaurado).
 - **Estoque** (gated por loja, `Company.estoqueEnabled`, porteira em
   `lib/estoque/gate.ts`; desenhado com o dono em 09/09/2026 e entregue em
   quatro abas — Inventário, Mínimos, Painel, Produção (e, desde 08/10/2026,
