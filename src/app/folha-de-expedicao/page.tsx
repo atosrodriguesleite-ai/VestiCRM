@@ -2,7 +2,7 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { porteiraEtiquetasTela } from "@/lib/etiquetas/gate";
 import { pedidosNaLoja } from "@/lib/etiquetas/separacao";
-import { diaParaTela, diasEsperando, situacaoDaPrevisao } from "@/lib/etiquetas/expedicao-regra";
+import { DIAS_DE_ALERTA, diaParaTela, diasEsperando, pagoHoje, situacaoDaPrevisao } from "@/lib/etiquetas/expedicao-regra";
 import { brl } from "@/lib/format";
 import { diaSP } from "@/lib/dia";
 import { BotaoImprimir } from "../contagem-de-estoque/botao-imprimir";
@@ -89,7 +89,7 @@ export default async function FolhaDeExpedicaoPage({ searchParams }: { searchPar
               <th className={`${th} w-[34mm]`}>Destino</th>
               <th className={`${th} w-[12mm] text-right`}>Peças</th>
               <th className={`${th} w-[18mm]`}>Pago em</th>
-              <th className={`${th} w-[16mm]`}>Espera</th>
+              <th className={`${th} w-[18mm]`}>Espera</th>
               <th className={`${th} w-[20mm]`}>Frete</th>
               <th className={`${th} w-[18mm]`}>Separado</th>
               <th className={`${th} w-[24mm]`}>Previsão de envio</th>
@@ -113,8 +113,8 @@ export default async function FolhaDeExpedicaoPage({ searchParams }: { searchPar
                   <td className={td}>{p.destino ?? ""}</td>
                   <td className={`${td} text-right`}>{p.pecas}</td>
                   <td className={td}>{p.pagoEm ? diaCurto(p.pagoEm) : "—"}</td>
-                  <td className={`${td} ${dias !== null && dias >= 3 ? "font-bold" : ""}`}>
-                    {dias === null ? "—" : dias === 0 ? "hoje" : `${dias} ${dias === 1 ? "dia" : "dias"}`}
+                  <td className={`${td} ${dias !== null && dias >= DIAS_DE_ALERTA ? "font-bold" : ""}`}>
+                    {dias === null ? "—" : dias === 0 ? (pagoHoje(p.pagoEm, agora) ? "hoje" : "< 1 útil") : `${dias} ${dias === 1 ? "útil" : "úteis"}`}
                   </td>
                   <td className={td}>{p.frete.gratis ? "GRÁTIS" : p.frete.valor > 0 ? brl(p.frete.valor) : ""}</td>
                   <td className={td}>{p.separadoEm ? diaCurto(p.separadoEm) : "não"}</td>
@@ -141,7 +141,7 @@ export default async function FolhaDeExpedicaoPage({ searchParams }: { searchPar
         </table>
       )}
       <p className="mt-3 text-[9px] text-gray-600">
-        &quot;Espera&quot; = dias desde o pagamento. Campos em branco: preencher à caneta e depois passar para a tela de Separação.
+        &quot;Espera&quot; = dias úteis (segunda a sexta) desde o pagamento. Campos em branco: preencher à caneta e depois passar para a tela de Separação.
       </p>
     </div>
   );

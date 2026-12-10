@@ -15,6 +15,7 @@ import {
   lerPrevisaoDeEnvio,
   lerTransportadora,
   nivelDaEspera,
+  pagoHoje,
   situacaoDaPrevisao,
   textoDaEspera,
 } from "@/lib/etiquetas/expedicao-regra";
@@ -69,7 +70,7 @@ beforeEach(() => {
 });
 
 describe("RN-115: há quanto tempo o pedido está pago e parado", () => {
-  it("conta DIAS DE CALENDÁRIO de São Paulo, não blocos de 24 horas", () => {
+  it("conta pelo calendário de São Paulo, não por blocos de 24 horas", () => {
     // pago ontem às 23h de SP, olhado hoje às 8h de SP: 9 horas, mas é "há 1 dia"
     expect(diasEsperando(new Date("2026-12-10T02:00:00.000Z"), new Date("2026-12-10T11:00:00.000Z"))).toBe(1);
     // pago às 22h de SP do dia 7 (já é dia 8 em UTC) → conta do dia 7
@@ -87,8 +88,33 @@ describe("RN-115: há quanto tempo o pedido está pago e parado", () => {
   it("2 dias é atenção, 3 ou mais é alerta — e o texto diz", () => {
     expect([0, 1, 2, 3, 9].map(nivelDaEspera)).toEqual(["ok", "ok", "atencao", "alerta", "alerta"]);
     expect(textoDaEspera(0)).toBe("pago hoje");
-    expect(textoDaEspera(1)).toBe("esperando há 1 dia");
-    expect(textoDaEspera(3)).toBe("esperando há 3 dias");
+    expect(textoDaEspera(1)).toBe("esperando há 1 dia útil");
+    expect(textoDaEspera(3)).toBe("esperando há 3 dias úteis");
+  });
+
+  it("conta só DIAS ÚTEIS (segunda a sexta): o fim de semana não acende a cor", () => {
+    const em = (dia: string) => new Date(`${dia}T15:00:00.000Z`); // meio-dia de SP
+    // 04/12/2026 é sexta; 07/12 é segunda
+    expect(diasEsperando(em("2026-12-04"), em("2026-12-05"))).toBe(0); // sexta → sábado
+    expect(diasEsperando(em("2026-12-04"), em("2026-12-06"))).toBe(0); // sexta → domingo
+    expect(diasEsperando(em("2026-12-04"), em("2026-12-07"))).toBe(1); // sexta → segunda
+    expect(diasEsperando(em("2026-12-05"), em("2026-12-07"))).toBe(1); // sábado → segunda
+    expect(diasEsperando(em("2026-12-06"), em("2026-12-07"))).toBe(1); // domingo → segunda
+    expect(diasEsperando(em("2026-12-03"), em("2026-12-08"))).toBe(3); // quinta → terça
+    expect(diasEsperando(em("2026-12-04"), em("2026-12-18"))).toBe(10); // duas semanas cheias
+    expect(diasEsperando(em("2026-11-25"), em("2026-12-10"))).toBe(11);
+    // em dias corridos sexta → segunda seria 3 (vermelho); em úteis é 1 (sem cor)
+    expect(nivelDaEspera(diasEsperando(em("2026-12-04"), em("2026-12-07")))).toBe("ok");
+  });
+
+  it("zero dias úteis só é 'pago hoje' quando o pagamento é de hoje", () => {
+    const sexta = new Date("2026-12-04T15:00:00.000Z");
+    const sabado = new Date("2026-12-05T15:00:00.000Z");
+    expect(pagoHoje(sexta, sexta)).toBe(true);
+    expect(pagoHoje(sexta, sabado)).toBe(false);
+    expect(pagoHoje(null, sabado)).toBe(false);
+    expect(textoDaEspera(0, pagoHoje(sexta, sabado))).toBe("pago há menos de 1 dia útil");
+    expect(textoDaEspera(0, pagoHoje(sexta, sexta))).toBe("pago hoje");
   });
 });
 

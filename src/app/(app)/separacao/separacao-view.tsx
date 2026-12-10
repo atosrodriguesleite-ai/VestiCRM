@@ -7,7 +7,7 @@ import { CheckCircle2, Clock, MapPin, Printer, ScanBarcode, Search, User } from 
 import { Card, EmptyState } from "@/components/ui";
 import { casaTexto } from "@/lib/busca";
 import { brl, dateShort, timeShort } from "@/lib/format";
-import { diasEsperando, nivelDaEspera, SUGESTOES_DE_TRANSPORTADORA, textoDaEspera } from "@/lib/etiquetas/expedicao-regra";
+import { diasEsperando, nivelDaEspera, pagoHoje, SUGESTOES_DE_TRANSPORTADORA, textoDaEspera } from "@/lib/etiquetas/expedicao-regra";
 import { ID_DAS_SUGESTOES, PlanoDeEnvio, type Plano } from "./plano-de-envio";
 
 export type LinhaDaFila = {
@@ -158,7 +158,7 @@ export function SeparacaoView({
           <ul className="divide-y divide-gray-100">
             {fila.map((l) => {
               const dias = diasEsperando(l.pagoEm, quando);
-              const espera = textoDaEspera(dias);
+              const espera = textoDaEspera(dias, pagoHoje(l.pagoEm, quando));
               const frete = textoDoFrete(l.frete);
               return (
               <li key={l.id} className="px-5 py-3">

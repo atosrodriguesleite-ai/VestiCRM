@@ -10,7 +10,7 @@
 
 import { dataDoDia, diaSP } from "../dia";
 
-/** A partir de quantos dias pago e parado a linha fica âmbar / vermelha. */
+/** A partir de quantos dias ÚTEIS pago e parado a linha fica âmbar / vermelha. */
 export const DIAS_DE_ATENCAO = 2;
 export const DIAS_DE_ALERTA = 3;
 
@@ -42,15 +42,49 @@ function diasEntre(de: string, ate: string): number {
 }
 
 /**
- * Há quantos dias o pedido está pago — em dias de CALENDÁRIO de São Paulo
- * (pago ontem às 23h é "há 1 dia" hoje às 8h: é assim que a pessoa conta).
+ * Quantos DIAS ÚTEIS (segunda a sexta) existem depois de `de` até `ate`,
+ * inclusive — o dia de partida não conta. Sexta → segunda é 1; sábado →
+ * segunda é 1; sábado → domingo é 0. Feriado conta como dia útil (limite
+ * dito: é a régua de segunda a sexta, não o calendário de feriados).
+ */
+function diasUteisEntre(de: string, ate: string): number {
+  const total = diasEntre(de, ate);
+  if (total <= 0) return 0;
+  const semanas = Math.floor(total / 7);
+  let uteis = semanas * 5;
+  // O que sobra depois das semanas cheias: anda dia a dia (no máximo 6).
+  const inicio = Date.parse(`${de}T12:00:00Z`) + semanas * 7 * MS_DO_DIA;
+  for (let i = 1; i <= total - semanas * 7; i++) {
+    const diaDaSemana = new Date(inicio + i * MS_DO_DIA).getUTCDay();
+    if (diaDaSemana !== 0 && diaDaSemana !== 6) uteis++;
+  }
+  return uteis;
+}
+
+function diaDoPagamento(pagoEm: Date | string | null): string | null {
+  if (!pagoEm) return null;
+  const d = new Date(pagoEm);
+  return Number.isNaN(d.getTime()) ? null : diaSP(d);
+}
+
+/**
+ * Há quantos DIAS ÚTEIS o pedido está pago e parado — segunda a sexta, no
+ * calendário de São Paulo (pedido do dono, 10/12/2026: em dias corridos o
+ * pedido pago na sexta amanhecia vermelho na segunda, toda semana, e cor
+ * que acende sempre é cor que ninguém mais olha). Pago ontem às 23h é "há
+ * 1 dia útil" hoje às 8h; pago na sexta é "há 1 dia útil" na segunda.
  * Sem data de pagamento (pedido antigo) não há o que contar: null.
  */
 export function diasEsperando(pagoEm: Date | string | null, agora: Date = new Date()): number | null {
-  if (!pagoEm) return null;
-  const d = new Date(pagoEm);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.max(0, diasEntre(diaSP(d), diaSP(agora)));
+  const dia = diaDoPagamento(pagoEm);
+  if (!dia) return null;
+  return diasUteisEntre(dia, diaSP(agora));
+}
+
+/** O pagamento caiu no dia de HOJE (São Paulo)? Só aí a tela diz "pago hoje". */
+export function pagoHoje(pagoEm: Date | string | null, agora: Date = new Date()): boolean {
+  const dia = diaDoPagamento(pagoEm);
+  return dia !== null && dia >= diaSP(agora);
 }
 
 export type NivelDaEspera = "ok" | "atencao" | "alerta";
@@ -60,10 +94,15 @@ export function nivelDaEspera(dias: number | null): NivelDaEspera {
   return dias >= DIAS_DE_ALERTA ? "alerta" : "atencao";
 }
 
-export function textoDaEspera(dias: number | null): string | null {
+/**
+ * `hoje` = o pagamento é do dia de hoje. Zero dias úteis SEM ser hoje é o
+ * pedido pago na sexta visto no sábado, ou pago no fim de semana: dizer
+ * "pago hoje" ali seria mentira.
+ */
+export function textoDaEspera(dias: number | null, hoje = true): string | null {
   if (dias === null) return null;
-  if (dias === 0) return "pago hoje";
-  return dias === 1 ? "esperando há 1 dia" : `esperando há ${dias} dias`;
+  if (dias === 0) return hoje ? "pago hoje" : "pago há menos de 1 dia útil";
+  return dias === 1 ? "esperando há 1 dia útil" : `esperando há ${dias} dias úteis`;
 }
 
 export type SituacaoDaPrevisao = "vencida" | "hoje" | "no-prazo";

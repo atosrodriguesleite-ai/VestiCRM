@@ -4432,9 +4432,13 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   marcado e em branco no resto**. E **quem decide a transportadora é a
   expedição**, por isso o campo mora na tela de Separação, não na ficha do
   pedido. Cinco réguas: (1) **cada linha da fila diz há quanto tempo o
-  pedido está pago e parado**, em **dias de calendário de São Paulo**
-  (`diasEsperando`: pago ontem às 23h é "há 1 dia" hoje às 8h), âmbar com 2
-  dias e vermelho com 3 ou mais (`nivelDaEspera`), mais o **destino**
+  pedido está pago e parado**, em **dias ÚTEIS, de segunda a sexta, no
+  calendário de São Paulo** (`diasEsperando`: pago ontem às 23h é "há 1 dia
+  útil" hoje às 8h; pago na sexta é "há 1 dia útil" na segunda — pedido do
+  dono no dia da entrega: em dias corridos todo pedido de sexta amanhecia
+  vermelho na segunda, e cor que acende toda semana ninguém mais olha; zero
+  dias úteis só diz "pago hoje" quando o pagamento é de hoje, `pagoHoje`),
+  âmbar com 2 dias úteis e vermelho com 3 ou mais (`nivelDaEspera`), mais o **destino**
   (cidade/UF pela régua do mapa, `enderecoDoPedido`) e o **frete** (valor ou
   "grátis", RN-099) — a expedição escolhe por onde mandar sem abrir o
   pedido; (2) **a previsão é um DIA** (meio-dia UTC, a régua da RN-030),
@@ -4480,8 +4484,9 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   por enquanto; sino e celular ficaram para depois, decisão de escopo); o
   que for escrito à caneta só existe no papel até alguém digitar; pedido que
   sai da loja e volta (cancelado e restaurado) reaparece com o plano antigo,
-  que a tela mostra como atrasado se a data passou; e a espera conta dias
-  corridos, não úteis (o pedido pago na sexta amanhece vermelho na segunda).
+  que a tela mostra como atrasado se a data passou; e a espera conta segunda a
+  sexta — feriado conta como dia útil (não há calendário de feriados), e a
+  loja que despacha no sábado não vê o sábado contar.
   Guardado em `expedicao.test.ts` (a régua e a porta, com banco de mentira)
   e `plano-de-envio.test.tsx` (a linha em jsdom).
 - **Estoque** (gated por loja, `Company.estoqueEnabled`, porteira em
