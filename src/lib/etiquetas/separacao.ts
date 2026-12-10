@@ -3,6 +3,9 @@ import { db } from "../db";
 import type { SessionUser } from "../auth";
 import { orderScope } from "../scope";
 import { orderNumber, orderStatusLabel } from "../orders";
+import { enderecoDoPedido } from "../envios/mapa";
+import { siglaDoEstado } from "../envios/estados";
+import { destinoCurto, diaDaPrevisao } from "./expedicao-regra";
 import { sincronizarPedidoSemQuebrar } from "../financeiro/porta-vendas";
 import {
   aplicarBipe,
@@ -32,10 +35,97 @@ export type PedidoNaFila = {
   /** separação em andamento: quem e desde quando */
   emAndamento: { quem: string; desde: Date } | null;
   separadoEm: Date | null;
+  /** RN-115 — o que a expedição precisa ver sem abrir o pedido */
+  /** "Cidade/UF" (da etiqueta quando há; senão da ficha — `enderecoDoPedido`) */
+  destino: string | null;
+  frete: { valor: number; gratis: boolean };
+  /** o plano da expedição: dia "AAAA-MM-DD" em que deve sair, e por onde */
+  previsaoEnvio: string | null;
+  transportadora: string | null;
+  /** etiqueta já comprada aqui (não cancelada): "Correios SEDEX" — é fato, vale mais que o plano */
+  etiqueta: string | null;
+  /** ainda não saiu da loja (status de fila): é quando o plano se edita */
+  naLoja: boolean;
 };
 
 /** Teto da fila: acima disso a tela DIZ que cortou (nunca esconde em silêncio). */
 export const TETO_DA_FILA = 500;
+
+const selecao = {
+  id: true,
+  number: true,
+  status: true,
+  paidAt: true,
+  createdAt: true,
+  separadoEm: true,
+  shippingFee: true,
+  freteGratis: true,
+  previsaoEnvioEm: true,
+  transportadoraPrevista: true,
+  customer: { select: { name: true, city: true, state: true } },
+  seller: { select: { name: true } },
+  items: { select: { quantity: true } },
+  shipping: { select: { city: true, state: true, meOrderId: true, meCarrier: true, meService: true, meStatus: true } },
+  separacoes: {
+    where: { concluidaEm: null, descartadaEm: null },
+    select: { iniciadaEm: true, user: { select: { name: true } } },
+    take: 1,
+  },
+} as const;
+
+type PedidoLido = Prisma.OrderGetPayload<{ select: typeof selecao }>;
+
+function linha(p: PedidoLido): PedidoNaFila {
+  const { cidade, uf } = enderecoDoPedido(p);
+  const etiquetaViva = p.shipping?.meOrderId && p.shipping.meStatus !== "CANCELADO";
+  return {
+    id: p.id,
+    numero: orderNumber(p.number),
+    cliente: p.customer.name,
+    vendedora: p.seller?.name ?? null,
+    pecas: p.items.reduce((s, i) => s + i.quantity, 0),
+    status: orderStatusLabel[p.status] ?? p.status,
+    pagoEm: p.paidAt,
+    emAndamento: p.separacoes[0] ? { quem: p.separacoes[0].user?.name ?? "alguém", desde: p.separacoes[0].iniciadaEm } : null,
+    separadoEm: p.separadoEm,
+    // "Minas Gerais" (como a loja online grava) vira "MG": cabe na linha e na folha
+    destino: destinoCurto(cidade, uf ? siglaDoEstado(uf) ?? uf : null),
+    frete: { valor: p.shippingFee, gratis: p.freteGratis },
+    previsaoEnvio: diaDaPrevisao(p.previsaoEnvioEm),
+    transportadora: p.transportadoraPrevista,
+    etiqueta: etiquetaViva ? [p.shipping?.meCarrier, p.shipping?.meService].filter(Boolean).join(" ") || "etiqueta comprada" : null,
+    naLoja: (STATUS_NA_FILA as readonly string[]).includes(p.status),
+  };
+}
+
+/**
+ * A FOLHA DA EXPEDIÇÃO (RN-115): todo pedido pago que AINDA ESTÁ NA LOJA —
+ * o que falta separar e o que já foi separado e espera o envio —, do pago há
+ * mais tempo para o mais novo. É a mesma régua da fila (status, RN-007,
+ * pedido com peça), sem o recorte do carimbo: o separado há 10 dias e ainda
+ * não enviado é exatamente quem a folha precisa mostrar.
+ */
+export async function pedidosNaLoja(
+  user: SessionUser,
+  opcoes: { soASeparar?: boolean } = {}
+): Promise<{ pedidos: PedidoNaFila[]; cortada: boolean }> {
+  const where = {
+    ...orderScope(user),
+    status: { in: [...STATUS_NA_FILA] },
+    items: { some: {} },
+    ...(opcoes.soASeparar ? { separadoEm: null } : {}),
+  };
+  const [pedidos, total] = await Promise.all([
+    db.order.findMany({
+      where,
+      select: selecao,
+      orderBy: [{ paidAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
+      take: TETO_DA_FILA,
+    }),
+    db.order.count({ where }),
+  ]);
+  return { pedidos: pedidos.map(linha), cortada: total > pedidos.length };
+}
 
 /**
  * A FILA DE SEPARAÇÃO (RN-060): todo pedido pago que ainda não foi separado,
@@ -48,22 +138,6 @@ export async function filaDeSeparacao(
   user: SessionUser
 ): Promise<{ aSeparar: PedidoNaFila[]; separados: PedidoNaFila[]; cortada: boolean }> {
   const desde = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const selecao = {
-    id: true,
-    number: true,
-    status: true,
-    paidAt: true,
-    createdAt: true,
-    separadoEm: true,
-    customer: { select: { name: true } },
-    seller: { select: { name: true } },
-    items: { select: { quantity: true } },
-    separacoes: {
-      where: { concluidaEm: null, descartadaEm: null },
-      select: { iniciadaEm: true, user: { select: { name: true } } },
-      take: 1,
-    },
-  } as const;
   const baseWhere = { ...orderScope(user), status: { in: [...STATUS_NA_FILA] }, items: { some: {} } };
   const [aSeparar, totalASeparar, separados] = await Promise.all([
     db.order.findMany({
@@ -76,26 +150,24 @@ export async function filaDeSeparacao(
     }),
     db.order.count({ where: { ...baseWhere, separadoEm: null } }),
     // separados: SÓ pelo carimbo — o pedido separado de manhã e enviado à
-    // tarde continua na conferência (o filtro de status o sumia)
+    // tarde continua na conferência (o filtro de status o sumia). E o
+    // separado que AINDA ESTÁ NA LOJA fica, tenha o tempo que tiver (RN-115):
+    // o pacote esquecido há 10 dias é quem mais precisa do plano de envio
     db.order.findMany({
-      where: { ...orderScope(user), separadoEm: { gte: desde } },
+      where: {
+        ...orderScope(user),
+        OR: [{ separadoEm: { gte: desde } }, { separadoEm: { not: null }, status: { in: [...STATUS_NA_FILA] } }],
+      },
       select: selecao,
       orderBy: { separadoEm: "desc" },
-      take: 100,
+      take: 200,
     }),
   ]);
-  const linha = (p: (typeof aSeparar)[number]): PedidoNaFila => ({
-    id: p.id,
-    numero: orderNumber(p.number),
-    cliente: p.customer.name,
-    vendedora: p.seller?.name ?? null,
-    pecas: p.items.reduce((s, i) => s + i.quantity, 0),
-    status: orderStatusLabel[p.status] ?? p.status,
-    pagoEm: p.paidAt,
-    emAndamento: p.separacoes[0] ? { quem: p.separacoes[0].user?.name ?? "alguém", desde: p.separacoes[0].iniciadaEm } : null,
-    separadoEm: p.separadoEm,
-  });
-  return { aSeparar: aSeparar.map(linha), separados: separados.map(linha), cortada: totalASeparar > aSeparar.length };
+  // quem espera o envio vem primeiro, do separado há mais tempo para o mais novo
+  const feitos = separados.map(linha);
+  const esperando = feitos.filter((l) => l.naLoja).reverse();
+  const jaSairam = feitos.filter((l) => !l.naLoja);
+  return { aSeparar: aSeparar.map(linha), separados: [...esperando, ...jaSairam], cortada: totalASeparar > aSeparar.length };
 }
 
 export type EstadoDaSeparacao = {

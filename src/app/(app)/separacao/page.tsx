@@ -22,7 +22,12 @@ export default async function SeparacaoPage() {
   return (
     <div>
       <PageHeader title="Separação" subtitle="Pedidos pagos esperando para ser separados. Abra um, bipe as peças com o leitor e conclua." />
-      <SeparacaoView aSeparar={paraTela(fila.aSeparar)} separados={paraTela(fila.separados)} cortada={fila.cortada} />
+      <SeparacaoView
+        aSeparar={paraTela(fila.aSeparar)}
+        separados={paraTela(fila.separados)}
+        cortada={fila.cortada}
+        agora={new Date().toISOString()}
+      />
     </div>
   );
 }

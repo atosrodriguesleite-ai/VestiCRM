@@ -4417,6 +4417,73 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   fique registrado o usuário que separou"). O que não se prova sem banco
   (trava, status na transação, histórico, aviso) está em
   `scripts/confere-separacao.ts`, contra o Postgres local.
+  **RN-115 · O PLANO DE ENVIO DA EXPEDIÇÃO MORA NA LINHA DA SEPARAÇÃO, E A
+  FOLHA IMPRESSA É RETRATO DELE** (`lib/etiquetas/expedicao-regra.ts` pura +
+  `lib/etiquetas/expedicao.ts`, `Order.previsaoEnvioEm` e
+  `Order.transportadoraPrevista`, rota
+  `/api/etiquetas/separacao/[orderId]/envio`, `separacao/plano-de-envio.tsx`,
+  página `/folha-de-expedicao`, 10/12/2026): pedido do dono com o print da
+  fila — imprimir a página com a data do pagamento e campos para escrever a
+  previsão de envio e a transportadora, *"assim consigo monitorar quando o
+  pedido foi pago e quando ele pode ser enviado"*. Decidido com ele: **papel
+  não monitora** — a data escrita à caneta não chega à vendedora que precisa
+  responder "quando sai?" nem fica vermelha quando passa; então os dois
+  campos são **gravados no pedido** e a folha sai **preenchida com o que foi
+  marcado e em branco no resto**. E **quem decide a transportadora é a
+  expedição**, por isso o campo mora na tela de Separação, não na ficha do
+  pedido. Cinco réguas: (1) **cada linha da fila diz há quanto tempo o
+  pedido está pago e parado**, em **dias de calendário de São Paulo**
+  (`diasEsperando`: pago ontem às 23h é "há 1 dia" hoje às 8h), âmbar com 2
+  dias e vermelho com 3 ou mais (`nivelDaEspera`), mais o **destino**
+  (cidade/UF pela régua do mapa, `enderecoDoPedido`) e o **frete** (valor ou
+  "grátis", RN-099) — a expedição escolhe por onde mandar sem abrir o
+  pedido; (2) **a previsão é um DIA** (meio-dia UTC, a régua da RN-030),
+  nunca no passado e no máximo um ano à frente (`lerPrevisaoDeEnvio`); a
+  linha diz "Sai em 12/12", "Sai hoje" ou, vencida com o pedido ainda na
+  loja, **"Era para sair em 12/12 — atrasado"** em vermelho
+  (`situacaoDaPrevisao`); (3) **a transportadora é texto LIVRE com
+  sugestões** (até 40 letras, `lerTransportadora`): a loja despacha por
+  excursão, motoboy, transportadora da cliente — lista fechada obrigaria o
+  "Outro" no caso mais comum; a **etiqueta já comprada aqui** (Melhor Envio,
+  não cancelada) aparece no lugar do plano, porque é fato; (4) **a porta**
+  (`gravarPlanoDeEnvio`) é a da Separação — toda a equipe com o módulo, só
+  o pedido que a pessoa enxerga (RN-007/RN-013) —, só grava em pedido pago
+  que **ainda está na loja** (`STATUS_NA_FILA`, conferido de novo no próprio
+  comando que grava: o enviado no meio não ganha plano), campo ausente fica
+  como está e vazio TIRA, e **o que mudou vai para o histórico do pedido com
+  quem mudou** (`fraseDaMudanca`, na mesma transação; nada mudou não
+  registra); (5) **a folha** (`/folha-de-expedicao`, A4 deitado, fora da
+  área com menu como a folha de contagem) lista os pedidos pagos que ainda
+  estão na loja pela MESMA consulta da fila (`pedidosNaLoja`) — os que falta
+  separar e os já separados esperando envio, do pago há mais tempo para o
+  mais novo, ou só os que falta separar —, com pedido, cliente, destino,
+  peças, pago em, espera, frete, separado, previsão, transportadora e as
+  colunas em branco "enviado em" e "OK"; acima de 500 a folha DIZ que
+  cortou. O pedido separado e ainda não enviado ganhou o selo **"aguardando
+  envio"** na lista dos separados, com o plano editável ali também.
+  **Seis achados da revisão fecharam a entrega**: o pedido com a previsão
+  **vencida** não deixava salvar nem a transportadora (o `min` do campo de
+  data travava o formulário e o servidor recusava a data antiga reenviada)
+  — a tela manda **só o campo que mudou**, o formulário não usa a validação
+  do navegador e a data que já está gravada passa como está; o plano salvo
+  **sumia ao abrir um pedido e voltar** (a fila fica guardada 2 minutos no
+  navegador) — gravar descarta a fila guardada (`router.refresh`); o
+  separado **há mais de 7 dias e ainda na loja** saía da tela — ele fica na
+  lista dos separados, na frente, tenha o tempo que tiver; o relógio da
+  tela **anda sozinho** (a tela fica aberta o dia inteiro na bancada, e "há
+  2 dias" e "Sai hoje" congelavam); o estado por extenso da loja online
+  vira sigla ("Minas Gerais" → "MG"); e a gravação entra na **fila por
+  pedido** da Separação (`travarPedido`), para o "era X" do histórico ser
+  sempre o valor de verdade.
+  **Limites ditos**: o plano é plano — não muda status, não compra etiqueta
+  e não avisa ninguém quando a previsão vence (o vermelho na tela é o aviso
+  por enquanto; sino e celular ficaram para depois, decisão de escopo); o
+  que for escrito à caneta só existe no papel até alguém digitar; pedido que
+  sai da loja e volta (cancelado e restaurado) reaparece com o plano antigo,
+  que a tela mostra como atrasado se a data passou; e a espera conta dias
+  corridos, não úteis (o pedido pago na sexta amanhece vermelho na segunda).
+  Guardado em `expedicao.test.ts` (a régua e a porta, com banco de mentira)
+  e `plano-de-envio.test.tsx` (a linha em jsdom).
 - **Estoque** (gated por loja, `Company.estoqueEnabled`, porteira em
   `lib/estoque/gate.ts`; desenhado com o dono em 09/09/2026 e entregue em
   quatro abas — Inventário, Mínimos, Painel, Produção (e, desde 08/10/2026,
