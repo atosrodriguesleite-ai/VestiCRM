@@ -7,7 +7,7 @@
  */
 import { db } from "@/lib/db";
 import type { SessionUser } from "@/lib/auth";
-import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta } from "@/lib/etiquetas/separacao";
+import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta, registrarNaMao } from "@/lib/etiquetas/separacao";
 import { pacoteMudou } from "@/lib/etiquetas/separacao-regra";
 import { dadosDeEnvioDoPedido } from "@/lib/etiquetas/imprimir";
 import { sincronizarPedidoNoFinanceiro } from "@/lib/financeiro/porta-vendas";
@@ -243,6 +243,45 @@ async function main() {
   await registrarBipe(sAdmin, meu.id, vG.barcode!);
   const c12 = await concluirSeparacao(sAdmin, meu.id, []);
   check("bancada: o próximo pula o pedido em andamento da colega e cai no livre mais antigo", "ok" in c12 && c12.proximo?.id === livre.id);
+
+  // SEM LEITOR: conferir na mão com um clique na linha, e desmarcar
+  const manual = await mk(20, "PAGO", { paidAt: new Date() });
+  await item(manual.id, vM.id, 3);
+  await item(manual.id, vG.id, 2);
+  const semNada = await registrarNaMao(sLara, manual.id, vM.id, false);
+  check("na mão: desmarcar linha que não tem marcação não cria separação ativa", "ok" in semNada && (await db.separacao.count({ where: { orderId: manual.id } })) === 0);
+  await registrarBipe(sLara, manual.id, vM.barcode!);
+  const m1 = await registrarNaMao(sLara, manual.id, vM.id, true);
+  check("na mão: o clique fecha só o que FALTA da linha (1 bipada + 2 na mão de 3) — a quantidade é do servidor", "ok" in m1 && m1.item.bipada === 1 && m1.item.naMao === 2);
+  const mMais = await registrarBipe(sLara, manual.id, vM.barcode!);
+  check("na mão: linha marcada recusa bipe a mais", "aceito" in mMais && !mMais.aceito && mMais.motivo === "quantidade-a-mais");
+  const cedo = await concluirSeparacao(sLara, manual.id, []);
+  check("na mão: com a outra linha aberta, não conclui", "erro" in cedo);
+  const d1 = await registrarNaMao(sLara, manual.id, vM.id, false);
+  check("na mão: desmarcar tira só o que foi na mão — o bipe fica (1/3)", "ok" in d1 && d1.item.bipada === 1 && (d1.item.naMao ?? 0) === 0);
+  const [p1, p2] = await Promise.all([registrarNaMao(sLara, manual.id, vM.id, true), registrarNaMao(sAdmin, manual.id, vM.id, true)]);
+  const gM = JSON.parse((await db.separacao.findFirst({ where: { orderId: manual.id, concluidaEm: null } }))!.itens) as { variantId: string; bipada: number; naMao: number }[];
+  check("na mão: dois cliques ao mesmo tempo não passam do pedido (1 + 2 = 3)", "ok" in p1 && "ok" in p2 && gM.find((i) => i.variantId === vM.id)?.naMao === 2);
+  await registrarNaMao(sLara, manual.id, vG.id, true);
+  check("na mão: peça que não está no pedido é recusada", "erro" in (await registrarNaMao(sLara, manual.id, vR.id, true)));
+  check("na mão: no pedido da colega não registra (RN-007)", "erro" in (await registrarNaMao(sLara, daOutra.id, vR.id, true)));
+  const okM = await concluirSeparacao(sLara, manual.id, []);
+  check("na mão: conclui, e a resposta separa o bipado (1) do conferido na mão (4)", "ok" in okM && okM.pecas === 1 && okM.naMao === 4);
+  const evM = await db.orderEvent.findMany({ where: { orderId: manual.id, type: "SEPARACAO" } });
+  check("na mão: o histórico DIZ quantas foram bipadas e quantas conferidas na mão", evM.some((e) => e.description.includes("Separado por Lara: 1 peça bipada e 4 conferidas na mão (clique), de 5")));
+  const soMao = await mk(21, "PAGO", { paidAt: new Date() });
+  await item(soMao.id, vG.id, 2);
+  await registrarNaMao(sLara, soMao.id, vG.id, true);
+  await concluirSeparacao(sLara, soMao.id, []);
+  const evS = await db.orderEvent.findMany({ where: { orderId: soMao.id, type: "SEPARACAO" } });
+  check("na mão: pedido todo no clique diz 'Separado SEM leitor por'", evS.some((e) => e.description.includes("Separado SEM leitor por Lara: 2 de 2 peças conferidas na mão")));
+  const velhaM = await registrarNaMao(sLara, soMao.id, vG.id, true, null);
+  check("na mão: aba velha (carimbo diferente) é recusada com 'concluida-fora'", "erro" in velhaM && velhaM.motivo === "concluida-fora");
+  const cancM = await mk(22, "PAGO", { paidAt: new Date() });
+  await item(cancM.id, vG.id, 1);
+  await db.order.update({ where: { id: cancM.id }, data: { status: "CANCELADO" } });
+  const rC = await registrarNaMao(sAdmin, cancM.id, vG.id, true);
+  check("na mão: pedido CANCELADO não aceita marcação nem cria separação", "erro" in rC && (await db.separacao.count({ where: { orderId: cancM.id } })) === 0);
 
   await db.company.delete({ where: { id: loja.id } });
 }

@@ -3,14 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Loader2, ScanBarcode, User, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Hand, Loader2, ScanBarcode, User, X } from "lucide-react";
 import { Card } from "@/components/ui";
 import { timeShort } from "@/lib/format";
 import {
+  acaoDoClique,
   aplicarBipe,
   avaliarBipe,
   declararFalta,
+  marcarNaMao,
   podeConcluir,
+  resolvidas,
   resumoDaSeparacao,
   type ItemDaSeparacao,
   type ResultadoDoBipe,
@@ -63,7 +66,13 @@ function tocar(aceito: boolean) {
  * aceito vai para o servidor em segundo plano (a segunda tranca — e a
  * contagem DELE é a que vale na conclusão: bipe que não chegou é mandado
  * de novo antes de concluir, nunca contado no escuro). Concluir só libera
- * com toda linha fechada: bipada ou declarada em FALTA.
+ * com toda linha fechada: bipada, conferida na mão ou declarada em FALTA.
+ *
+ * SEM LEITOR (pedido do dono, 10/12/2026): tocar na peça fecha o que falta
+ * daquela linha como "conferida na mão" (o círculo fica verde); tocar de
+ * novo desmarca. O clique vai para o servidor pela MESMA fila dos bipes
+ * (em ordem), e é ele quem grava a quantidade. Fica DITO na linha, no
+ * contador e no histórico o que foi na mão — o clique não confere a peça.
  */
 export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string }) {
   const [itens, setItensEstado] = useState<ItemDaSeparacao[]>(inicial.itens);
@@ -86,7 +95,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
   const [faltaDe, setFaltaDe] = useState<{ variantId: string; valor: string } | null>(null);
   const [concluindo, setConcluindo] = useState(false);
   type Proximo = { id: string; numero: string; cliente: string } | null;
-  const [concluido, setConcluido] = useState<{ faltas: number; pecas: number; proximo: Proximo } | null>(null);
+  const [concluido, setConcluido] = useState<{ faltas: number; pecas: number; naMao: number; proximo: Proximo } | null>(null);
   const router = useRouter();
   /**
    * MODO BANCADA (pedido do dono, 19/09/2026): ao concluir, o próximo pedido
@@ -252,6 +261,77 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
     setEntrada("");
   }
 
+  /**
+   * O CLIQUE NA PEÇA (sem leitor): marca o que falta da linha como conferido
+   * na mão, ou desmarca. A tela responde na hora; o servidor grava em ordem,
+   * na fila dos bipes. Se não chegou lá, a tela DESFAZ e diz — marcação que
+   * só existe aqui faria o concluir ser recusado sem a pessoa entender.
+   */
+  function alternarNaMao(variantId: string) {
+    const indice = itensRef.current.findIndex((i) => i.variantId === variantId);
+    const linha = itensRef.current[indice];
+    const acao = linha ? acaoDoClique(linha) : null;
+    if (!linha || !acao || concluindo) return;
+    // O FOCO SAI DO BOTÃO: o leitor é um teclado, e o Enter dele ATIVARIA o
+    // botão em foco — o bipe seguinte desmarcava esta linha sem contar a
+    // peça (achado da revisão). No computador volta para o campo do leitor;
+    // no toque só solta (focar o campo subiria o teclado a cada peça).
+    if (typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches) campo.current?.focus();
+    else (document.activeElement as HTMLElement | null)?.blur?.();
+    const marcar = acao === "marcar";
+    const novos = marcarNaMao(itensRef.current, variantId, marcar);
+    setItens(novos);
+    setUltimo(marcar ? { indice, aceito: true } : null);
+    setQuem((q) => (q && q.id === meuId ? q : { id: meuId, nome: "você", desde: new Date().toISOString() }));
+    const nome = `${linha.rotulo} ${linha.detalhe}`.trim();
+    if (marcar) tocar(true);
+    const meuAviso: Aviso = {
+      tom: "ok",
+      texto: marcar ? `✓ ${nome}: ${novos[indice].naMao} conferida(s) na mão` : `${nome} desmarcada`,
+      em: Date.now(),
+    };
+    setAviso(meuAviso);
+    fila.current = fila.current.then(async () => {
+      let erro = "";
+      let fora = false;
+      // bipe que ficou sem conexão vai ANTES: senão o servidor fecharia a
+      // linha inteira "na mão" e recusaria esses bipes depois, e o histórico
+      // diria "na mão" para peça que o leitor conferiu (achado da revisão)
+      const retentar = naoEnviados.current;
+      naoEnviados.current = [];
+      for (const codigo of retentar) {
+        if (!(await postarBipe(codigo))) naoEnviados.current.push(codigo);
+      }
+      setPendentes(naoEnviados.current.length);
+      if (naoEnviados.current.length > 0) erro = "Sem conexão: há bipe(s) que ainda não chegaram ao servidor, e a marcação não foi registrada. Toque de novo quando a conexão voltar.";
+      else try {
+        const r = await fetch(`/api/etiquetas/separacao/${inicial.orderId}/na-mao`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ variantId, marcar, carimbo: inicial.jaSeparadoEm }),
+        });
+        if (!r.ok) {
+          const d = await r.json().catch(() => null);
+          if (d?.motivo === "concluida-fora") fora = true;
+          else erro = d?.error ?? "O servidor não registrou a marcação.";
+        }
+      } catch {
+        erro = "Sem conexão: a marcação não foi registrada. Toque de novo quando a conexão voltar.";
+      }
+      if (fora) {
+        setEncerradaFora(true);
+        return;
+      }
+      if (erro) {
+        setItens(marcarNaMao(itensRef.current, variantId, !marcar));
+        setUltimo(null);
+        // só o aviso DESTA marcação sai: o de um bipe mais novo fica
+        setAviso((a) => (a === meuAviso ? null : a));
+        setErroServidor(erro);
+      }
+    });
+  }
+
   async function salvarFalta() {
     if (!faltaDe) return;
     const n = Math.max(0, Math.floor(Number(faltaDe.valor) || 0));
@@ -260,23 +340,31 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
     setFaltaDe(null);
     campo.current?.focus();
     const linha = novos.find((i) => i.variantId === faltaDe.variantId);
-    try {
-      const r = await fetch(`/api/etiquetas/separacao/${inicial.orderId}/falta`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ variantId: faltaDe.variantId, falta: linha?.falta ?? n, carimbo: inicial.jaSeparadoEm }),
-      });
-      if (!r.ok) {
-        const d = await r.json().catch(() => null);
-        if (d?.motivo === "concluida-fora") {
-          setEncerradaFora(true);
-          return;
+    const corpo = { variantId: faltaDe.variantId, falta: linha?.falta ?? n, carimbo: inicial.jaSeparadoEm };
+    // pela MESMA fila dos bipes e dos cliques, em ordem: por fora dela, o
+    // clique "conferir na mão" feito logo depois chegava antes ao servidor,
+    // fechava a linha inteira e a falta era cortada para zero — o pedido
+    // saía como completo com peça faltando (achado da revisão)
+    fila.current = fila.current.then(async () => {
+      try {
+        const r = await fetch(`/api/etiquetas/separacao/${inicial.orderId}/falta`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(corpo),
+        });
+        if (!r.ok) {
+          const d = await r.json().catch(() => null);
+          if (d?.motivo === "concluida-fora") {
+            setEncerradaFora(true);
+            return;
+          }
+          setErroServidor(d?.error ?? "Não deu para registrar a falta. Recarregue a tela.");
         }
-        setErroServidor(d?.error ?? "Não deu para registrar a falta. Recarregue a tela.");
+      } catch {
+        setErroServidor("Sem conexão: a falta ficou só nesta tela. Concluir vai conferir tudo de novo.");
       }
-    } catch {
-      setErroServidor("Sem conexão: a falta ficou só nesta tela. Concluir vai conferir tudo de novo.");
-    }
+    });
+    await fila.current;
   }
 
   async function concluir() {
@@ -284,7 +372,10 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
     setConcluindo(true);
     setErroServidor("");
     try {
-      await fila.current; // os bipes em voo chegam antes da conclusão
+      await fila.current; // os bipes, cliques e faltas em voo chegam antes da conclusão
+      // uma marcação que falhou no caminho foi desfeita na tela: a linha
+      // reabriu, e a frase dela não pode ser trocada pela recusa do servidor
+      if (!podeConcluir(itensRef.current, semCodigo)) return;
       // o que ficou sem conexão vai agora — a contagem que vale é a do servidor
       const retentar = naoEnviados.current;
       naoEnviados.current = [];
@@ -314,7 +405,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         void recarregar();
         return;
       }
-      setConcluido({ faltas: d.faltas, pecas: d.pecas, proximo: d.proximo ?? null });
+      setConcluido({ faltas: d.faltas, pecas: d.pecas, naMao: d.naMao ?? 0, proximo: d.proximo ?? null });
     } catch {
       setErroServidor("Sem conexão. Tente de novo.");
     } finally {
@@ -346,7 +437,12 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         <CheckCircle2 className={`size-14 mx-auto ${concluido.faltas > 0 ? "text-amber-500" : "text-emerald-500"}`} />
         <h1 className="text-xl font-bold mt-3">Pedido {inicial.numero} separado</h1>
         <p className="text-sm text-gray-600 mt-1">
-          {concluido.pecas} peça{concluido.pecas === 1 ? "" : "s"} bipada{concluido.pecas === 1 ? "" : "s"} para {inicial.cliente}.
+          {concluido.naMao === 0
+            ? `${concluido.pecas} peça${concluido.pecas === 1 ? "" : "s"} bipada${concluido.pecas === 1 ? "" : "s"}`
+            : concluido.pecas === 0
+              ? `${concluido.naMao} peça${concluido.naMao === 1 ? "" : "s"} conferida${concluido.naMao === 1 ? "" : "s"} na mão`
+              : `${concluido.pecas} bipada${concluido.pecas === 1 ? "" : "s"} e ${concluido.naMao} conferida${concluido.naMao === 1 ? "" : "s"} na mão`}{" "}
+          para {inicial.cliente}.
           {concluido.faltas > 0 && (
             <>
               {" "}
@@ -401,10 +497,13 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
             modo bancada
           </label>
           <div className="text-2xl font-bold tabular-nums">
-            {resumo.bipadas}
+            {resumo.bipadas + resumo.naMao}
             <span className="text-gray-400 text-base font-normal"> / {resumo.pedidas}</span>
           </div>
-          <div className="text-xs text-gray-500">peças bipadas{resumo.faltas > 0 ? ` · ${resumo.faltas} em falta` : ""}</div>
+          <div className="text-xs text-gray-500">
+            {resumo.naMao > 0 ? `peças conferidas · ${resumo.naMao} na mão` : "peças bipadas"}
+            {resumo.faltas > 0 ? ` · ${resumo.faltas} em falta` : ""}
+          </div>
         </div>
       </div>
 
@@ -468,32 +567,60 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
             <span className="text-gray-500">Cada bipe confere na hora: verde entra, vermelho é peça errada ou peça a mais.</span>
           )}
         </div>
+        {itens.length > 0 && (
+          <p className="mt-1 text-xs text-gray-500 flex items-start gap-1.5">
+            <Hand className="size-3.5 mt-0.5 shrink-0" />
+            <span>Sem leitor? Toque na peça da lista para marcar como conferida. Tocou errado, toque de novo para desmarcar.</span>
+          </p>
+        )}
       </Card>
 
       <Card className="p-0 overflow-hidden">
         <ul className="divide-y divide-gray-100">
           {itens.map((i, k) => {
-            const fechada = i.bipada + i.falta >= i.pedida;
+            const fechada = resolvidas(i) >= i.pedida;
+            const naMaoDaLinha = i.naMao ?? 0;
+            const acao = acaoDoClique(i);
             const destaque = ultimo?.indice === k ? (ultimo.aceito ? "bg-emerald-50" : "bg-rose-50") : "";
             return (
               <li key={i.variantId} className={`px-5 py-3 flex items-center gap-3 ${destaque} transition-colors`}>
-                <div
-                  className={`size-8 rounded-full flex items-center justify-center shrink-0 ${
-                    fechada ? (i.falta > 0 ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700") : "bg-gray-100 text-gray-400"
-                  }`}
-                >
-                  {fechada ? i.falta > 0 ? <AlertTriangle className="size-4" /> : <Check className="size-4" /> : <span className="text-xs font-semibold">{i.pedida - i.bipada - i.falta}</span>}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium truncate">{i.rotulo}</div>
-                  <div className="text-xs text-gray-500">
-                    {i.detalhe}
-                    {i.falta > 0 && <span className="text-amber-700"> · {i.falta} em falta</span>}
-                  </div>
-                </div>
+                {(() => {
+                  const miolo = (
+                    <>
+                      <div
+                        className={`size-8 rounded-full flex items-center justify-center shrink-0 ${
+                          fechada ? (i.falta > 0 ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700") : "bg-gray-100 text-gray-400"
+                        }`}
+                      >
+                        {fechada ? i.falta > 0 ? <AlertTriangle className="size-4" /> : <Check className="size-4" /> : <span className="text-xs font-semibold">{i.pedida - resolvidas(i)}</span>}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium truncate">{i.rotulo}</div>
+                        <div className="text-xs text-gray-500">
+                          {i.detalhe}
+                          {naMaoDaLinha > 0 && <span className="text-emerald-700"> · {naMaoDaLinha} conferida{naMaoDaLinha === 1 ? "" : "s"} na mão</span>}
+                          {i.falta > 0 && <span className="text-amber-700"> · {i.falta} em falta</span>}
+                        </div>
+                      </div>
+                    </>
+                  );
+                  // linha já fechada só por bipe (ou por falta) não tem o que o clique mudar
+                  if (!acao) return <div className="min-w-0 flex-1 flex items-center gap-3">{miolo}</div>;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => alternarNaMao(i.variantId)}
+                      aria-pressed={acao === "desmarcar"}
+                      title={acao === "marcar" ? "Marcar como conferida (sem leitor)" : "Desmarcar"}
+                      className="min-w-0 flex-1 flex items-center gap-3 text-left rounded-lg -mx-2 px-2 py-1 hover:bg-gray-50 active:bg-gray-100 focus-visible:outline-2 focus-visible:outline-brand-500"
+                    >
+                      {miolo}
+                    </button>
+                  );
+                })()}
                 <div className="text-right shrink-0">
                   <div className="text-sm font-semibold tabular-nums">
-                    {i.bipada}
+                    {i.bipada + naMaoDaLinha}
                     <span className="text-gray-400 font-normal"> / {i.pedida}</span>
                   </div>
                   {faltaDe?.variantId === i.variantId ? (
@@ -508,7 +635,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                         autoFocus
                         type="number"
                         min={0}
-                        max={i.pedida - i.bipada}
+                        max={i.pedida - i.bipada - naMaoDaLinha}
                         value={faltaDe.valor}
                         onChange={(e) => setFaltaDe({ variantId: i.variantId, valor: e.target.value })}
                         className="w-16 rounded-lg border border-gray-300 px-2 py-1 text-sm text-right"
@@ -521,7 +648,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                     !fechada || i.falta > 0 ? (
                       <button
                         type="button"
-                        onClick={() => setFaltaDe({ variantId: i.variantId, valor: String(i.falta > 0 ? i.falta : i.pedida - i.bipada) })}
+                        onClick={() => setFaltaDe({ variantId: i.variantId, valor: String(i.falta > 0 ? i.falta : i.pedida - i.bipada - naMaoDaLinha) })}
                         className="text-[11px] text-amber-700 hover:underline"
                       >
                         {i.falta > 0 ? "mudar falta" : "não tem na arara"}
@@ -543,7 +670,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
       <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-end">
         {!pode && itens.length > 0 && (
           <span className="text-xs text-gray-500">
-            Faltam {resumo.faltamBipar} peça{resumo.faltamBipar === 1 ? "" : "s"}. Bipe o que falta ou marque &ldquo;não tem na arara&rdquo; na linha.
+            Faltam {resumo.faltamBipar} peça{resumo.faltamBipar === 1 ? "" : "s"}. Bipe ou toque na peça para conferir, ou marque &ldquo;não tem na arara&rdquo; na linha.
           </span>
         )}
         {pendentes > 0 && <span className="text-xs text-rose-700">{pendentes} bipe(s) sem conexão — vão junto ao concluir.</span>}

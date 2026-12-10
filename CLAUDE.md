@@ -4413,6 +4413,32 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   ficava na cabeça da fila para sempre. Pago sem data de pagamento (pedido
   antigo) é o mais antigo da fila, não o último. Pedido já separado pode
   ser separado de novo (a tela avisa; vira nova conferência no histórico).
+  **SEM LEITOR, COM CLIQUE NA PEÇA** (`marcarNaMao`/`acaoDoClique` na
+  regra pura, `registrarNaMao` + rota `.../na-mao`, 10/12/2026, pedido do
+  dono com o print do pedido de 150 regatas: *"deve ser possível separar sem
+  o leitor — clique em cima da peça, ela marcada como conferida e o
+  quadradinho verde, podendo desmarcar em caso de erro"*): tocar na linha
+  fecha **o que FALTA dela** como **conferida na mão** (`ItemDaSeparacao.naMao`
+  — a LINHA inteira, não peça por peça: 30 regatas da mesma cor e tamanho
+  são um toque, não trinta); tocar de novo **desmarca só o que foi na mão**
+  (o que o leitor bipou e a falta declarada ficam, e a linha fechada só pelo
+  leitor nem vira botão). A linha fecha com bipada + na mão + falta = pedida
+  (`resolvidas`), e a linha marcada recusa bipe a mais. **A contagem
+  continua sendo a do SERVIDOR**: a tela manda só QUAL linha e se marca ou
+  desmarca — número nenhum —, pela mesma fila em ordem dos bipes, e o
+  servidor calcula sobre o gravado, sob a MESMA trava por pedido, o mesmo
+  "pedido ainda na fila" e o mesmo carimbo visto do bipe; quem marca assume
+  a separação; marcação que o servidor não registrou é **desfeita na tela,
+  com a frase**. No que cabe, o bipe vem primeiro, depois a mão, e a falta no
+  que sobra (`mesclarComGravado`). **E fica DITO como cada peça foi
+  conferida** — o clique não confere a peça como o leitor confere, e quem lê
+  depois precisa saber: a linha e o contador dizem "N conferidas na mão", e
+  o histórico do pedido sai *"Separado SEM leitor por Fulana: N de M peças
+  conferidas na mão (clique)"* ou *"Separado por Fulana: A peças bipadas e B
+  conferidas na mão (clique), de M"* (só com leitor, a frase de sempre).
+  **Limite dito**: sem leitor, peça errada, cor trocada ou quantidade a
+  menos passam — a conferência é o olho de quem separa; vale para toda a
+  equipe e toda loja com o módulo (não há chave para proibir o clique).
   **Toda a equipe separa** (decisão do dono: "todos usuários, desde que
   fique registrado o usuário que separou"). O que não se prova sem banco
   (trava, status na transação, histórico, aviso) está em

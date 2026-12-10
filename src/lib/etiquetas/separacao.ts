@@ -13,6 +13,7 @@ import {
   avaliarBipe,
   conciliarContagens,
   declararFalta,
+  marcarNaMao,
   lerItensDaSeparacao,
   mesclarComGravado,
   podeConcluir,
@@ -406,6 +407,39 @@ export async function registrarFalta(
 }
 
 /**
+ * CONFERIR NA MÃO, sem leitor (pedido do dono, 10/12/2026): um clique na
+ * linha fecha o que falta dela; outro clique desmarca. Passa pela MESMA
+ * porta do bipe — trava por pedido, pedido ainda na fila, carimbo visto —
+ * e quem decide a quantidade é o SERVIDOR, sobre o que está gravado (a tela
+ * só diz qual linha e se marca ou desmarca). Quem marca assume a separação.
+ * Desmarcar uma linha que não tem nada na mão não cria separação nenhuma.
+ */
+export async function registrarNaMao(
+  user: SessionUser,
+  orderId: string,
+  variantId: string,
+  marcar: boolean,
+  carimboVisto?: string | null
+): Promise<{ ok: true; item: ItemDaSeparacao } | RecusaDaSeparacao> {
+  const pedido = await db.order.findFirst({ where: { ...orderScope(user), id: orderId }, select: { id: true } });
+  if (!pedido) return { erro: "Pedido não encontrado." };
+  return db.$transaction(async (tx) => {
+    await travarPedido(tx, orderId);
+    const aberta = await separacaoAberta(tx, user, orderId, carimboVisto);
+    if ("erro" in aberta) return aberta;
+    const antes = aberta.itens.find((i) => i.variantId === variantId);
+    if (!antes) return { erro: "Essa peça não está no pedido." };
+    const itens = marcarNaMao(aberta.itens, variantId, marcar);
+    const item = itens.find((i) => i.variantId === variantId)!;
+    if ((item.naMao ?? 0) !== (antes.naMao ?? 0)) {
+      const ativa = await garantirAtiva(tx, user, orderId, aberta);
+      await tx.separacao.update({ where: { id: ativa.id }, data: { itens: JSON.stringify(itens), userId: user.id } });
+    }
+    return { ok: true, item };
+  });
+}
+
+/**
  * CONCLUIR: só com TODA linha fechada (bipada + falta = pedida). A contagem
  * que vale é a do SERVIDOR (cada bipe confirmado pela segunda tranca); do
  * navegador entra só a falta declarada. Carimba `Order.separadoEm`, muda o
@@ -421,7 +455,7 @@ export async function concluirSeparacao(
   carimboVisto?: string | null,
   /** a porta do Financeiro roda no `after()` do Next; o script de prova (fora de request) passa a dele */
   avisarFinanceiro: (orderId: string) => void = sincronizarPedidoSemQuebrar
-): Promise<{ ok: true; faltas: number; pecas: number; proximo: { id: string; numero: string; cliente: string } | null } | RecusaDaSeparacao> {
+): Promise<{ ok: true; faltas: number; pecas: number; naMao: number; proximo: { id: string; numero: string; cliente: string } | null } | RecusaDaSeparacao> {
   const pedido = await db.order.findFirst({
     where: { ...orderScope(user), id: orderId },
     select: { id: true, number: true, status: true, sellerId: true, companyId: true, customer: { select: { name: true } } },
@@ -438,7 +472,7 @@ export async function concluirSeparacao(
       return {
         erro:
           r.faltamBipar > 0
-            ? `O servidor confirmou ${r.bipadas} de ${r.pedidas} peças; ainda faltam ${r.faltamBipar}. Bipe o que falta ou declare a falta na linha.`
+            ? `O servidor confirmou ${r.bipadas + r.naMao} de ${r.pedidas} peças; ainda faltam ${r.faltamBipar}. Bipe ou marque o que falta, ou declare a falta na linha.`
             : "Este pedido não tem peça para conferir.",
       } as const;
     }
@@ -482,7 +516,13 @@ export async function concluirSeparacao(
         orderId,
         type: "SEPARACAO",
         description:
-          `Separado com leitor por ${user.name}: ${r.bipadas} de ${r.pedidas} peças bipadas` +
+          // o histórico DIZ como cada peça foi conferida: o clique não
+          // confere a peça como o leitor, e quem lê depois precisa saber
+          (r.naMao === 0
+            ? `Separado com leitor por ${user.name}: ${r.bipadas} de ${r.pedidas} peças bipadas`
+            : r.bipadas === 0
+              ? `Separado SEM leitor por ${user.name}: ${r.naMao} de ${r.pedidas} ${r.pedidas === 1 ? "peça conferida" : "peças conferidas"} na mão (clique)`
+              : `Separado por ${user.name}: ${r.bipadas} ${r.bipadas === 1 ? "peça bipada" : "peças bipadas"} e ${r.naMao} ${r.naMao === 1 ? "conferida" : "conferidas"} na mão (clique), de ${r.pedidas}`) +
           (r.faltas > 0 ? `. FALTOU: ${faltasTexto}` : ".") +
           naMao,
         userId: user.id,
@@ -505,7 +545,7 @@ export async function concluirSeparacao(
         });
       }
     }
-    return { ok: true, faltas: r.faltas, pecas: r.bipadas } as const;
+    return { ok: true, faltas: r.faltas, pecas: r.bipadas, naMao: r.naMao } as const;
   }, { timeout: 15_000 });
   if (!("ok" in resultado)) return resultado;
   // MODO BANCADA: quem separa 40 pedidos por dia não volta para a lista a

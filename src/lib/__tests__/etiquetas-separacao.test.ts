@@ -2,12 +2,15 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  acaoDoClique,
   aplicarBipe,
   avaliarBipe,
   conciliarContagens,
   declararFalta,
   lerItensDaSeparacao,
+  marcarNaMao,
   mesclarComGravado,
+  resolvidas,
   pacoteMudou,
   podeConcluir,
   saiuDaFila,
@@ -109,7 +112,7 @@ describe("RN-060: concluir", () => {
     expect(podeConcluir(itens)).toBe(false); // falta a linha B
     itens = aplicarBipe(itens, avaliarBipe(itens, B));
     expect(podeConcluir(itens)).toBe(true);
-    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 3, faltas: 0, faltamBipar: 0, completa: true });
+    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 3, naMao: 0, faltas: 0, faltamBipar: 0, completa: true });
   });
 
   it("a falta declarada fecha a linha e é contada à parte (o pacote sai incompleto, e isso é DITO)", () => {
@@ -131,6 +134,83 @@ describe("RN-060: concluir", () => {
 
   it("pedido sem peça com código não conclui (não há o que conferir)", () => {
     expect(podeConcluir([])).toBe(false);
+  });
+});
+
+describe("RN-060: conferir na mão, sem leitor (o clique na peça)", () => {
+  it("um clique fecha o que FALTA da linha — a linha inteira, não peça por peça", () => {
+    let itens = pedido();
+    expect(acaoDoClique(itens[0])).toBe("marcar");
+    itens = marcarNaMao(itens, "va", true);
+    expect(itens[0]).toMatchObject({ bipada: 0, naMao: 2, falta: 0 });
+    expect(itens[1].naMao ?? 0).toBe(0); // só a linha clicada
+    expect(podeConcluir(itens)).toBe(false);
+    itens = marcarNaMao(itens, "vb", true);
+    expect(podeConcluir(itens)).toBe(true);
+    // o que foi na mão é contado À PARTE do que o leitor conferiu
+    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 0, naMao: 3, faltas: 0, faltamBipar: 0, completa: true });
+  });
+
+  it("desmarcar devolve a linha — e só tira o que foi na mão: bipe e falta ficam", () => {
+    let itens = pedido();
+    itens = aplicarBipe(itens, avaliarBipe(itens, A));
+    itens = marcarNaMao(itens, "va", true);
+    expect(itens[0]).toMatchObject({ bipada: 1, naMao: 1 });
+    expect(acaoDoClique(itens[0])).toBe("desmarcar");
+    itens = marcarNaMao(itens, "va", false);
+    expect(itens[0]).toMatchObject({ bipada: 1, naMao: 0 });
+    expect(podeConcluir(itens)).toBe(false);
+    // com falta declarada, o clique fecha só o resto
+    itens = declararFalta(itens, "va", 1);
+    expect(acaoDoClique(itens[0])).toBe(null); // bipe + falta já fecharam
+    let outro = declararFalta(pedido(), "va", 1);
+    outro = marcarNaMao(outro, "va", true);
+    expect(outro[0]).toMatchObject({ naMao: 1, falta: 1 });
+  });
+
+  it("linha fechada só pelo leitor não muda com clique; linha marcada na mão recusa bipe a mais", () => {
+    let itens = pedido();
+    itens = aplicarBipe(itens, avaliarBipe(itens, B));
+    expect(acaoDoClique(itens[1])).toBe(null);
+    expect(marcarNaMao(itens, "vb", true)[1]).toMatchObject({ bipada: 1, naMao: 0 });
+    itens = marcarNaMao(itens, "va", true);
+    const r = avaliarBipe(itens, A);
+    expect(r.aceito).toBe(false);
+    if (!r.aceito) expect(r.motivo).toBe("quantidade-a-mais");
+  });
+
+  it("o que está gravado é lido com tolerância: separação antiga (sem o campo) vale zero, e nada passa do pedido", () => {
+    const antiga = JSON.stringify([{ variantId: "va", codigo: A, pedida: 2, bipada: 1, falta: 0 }]);
+    expect(lerItensDaSeparacao(antiga)[0].naMao).toBe(0);
+    const torta = JSON.stringify([{ variantId: "va", codigo: A, pedida: 2, bipada: 1, falta: 1, naMao: 9 }]);
+    const m = mesclarComGravado(pedido(), lerItensDaSeparacao(torta));
+    // o bipe (prova do leitor) cabe primeiro, depois a mão, e a falta no que sobrar
+    expect(m[0]).toMatchObject({ bipada: 1, naMao: 1, falta: 0 });
+    expect(resolvidas(m[0])).toBe(2);
+    // o pedido que DIMINUIU no meio: a marcação encolhe junto
+    const menor = pedido().map((i) => (i.variantId === "va" ? { ...i, pedida: 1 } : i));
+    expect(mesclarComGravado(menor, marcarNaMao(pedido(), "va", true))[0]).toMatchObject({ pedida: 1, naMao: 1 });
+  });
+
+  it("na conclusão a falta que vem do navegador cabe só no que NÃO foi bipado nem conferido na mão", () => {
+    const servidor = marcarNaMao(pedido(), "va", true);
+    const c = conciliarContagens(servidor, [{ variantId: "va", falta: 2 }]);
+    expect(c[0]).toMatchObject({ naMao: 2, falta: 0 });
+    expect(podeConcluir(c)).toBe(false); // falta a linha B
+  });
+
+  it("a porta do clique passa pela trava e pelo carimbo do bipe, e a QUANTIDADE é do servidor", () => {
+    const src = ler("src/lib/etiquetas/separacao.ts");
+    const f = src.slice(src.indexOf("export async function registrarNaMao"), src.indexOf("export async function concluirSeparacao"));
+    expect(f).toContain("orderScope(user)");
+    expect(f).toContain("travarPedido(tx, orderId)");
+    expect(f).toContain("separacaoAberta(tx, user, orderId, carimboVisto)");
+    expect(f).toContain("marcarNaMao(aberta.itens, variantId, marcar)");
+    // a rota só aceita QUAL linha e marcar/desmarcar — nenhum número vem da tela
+    const rota = ler("src/app/api/etiquetas/separacao/[orderId]/na-mao/route.ts");
+    expect(rota).toContain("porteiraEtiquetas()");
+    expect(rota).toContain("marcar: z.boolean()");
+    expect(rota).not.toContain("z.number()");
   });
 });
 
@@ -228,7 +308,7 @@ describe("RN-060: a fila e o registro", () => {
     // scripts/confere-separacao.ts — este teste só garante que ele existe e
     // cobre os casos que a regra promete
     const script = ler("scripts/confere-separacao.ts");
-    for (const caso of ["peca-errada", "quantidade-a-mais", "codigo-ilegivel", "RN-007", "CANCELADO", "ENVIADO no meio", "Separado com leitor por", "FALTOU", "gerência"]) {
+    for (const caso of ["peca-errada", "quantidade-a-mais", "codigo-ilegivel", "RN-007", "CANCELADO", "ENVIADO no meio", "Separado com leitor por", "Separado SEM leitor por", "conferidas na mão", "FALTOU", "gerência"]) {
       expect(script).toContain(caso);
     }
   });

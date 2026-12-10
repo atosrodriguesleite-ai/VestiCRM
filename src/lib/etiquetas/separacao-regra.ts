@@ -75,7 +75,19 @@ export type ItemDaSeparacao = {
   bipada: number;
   /** quantas a loja declarou em FALTA (não tinha na arara) */
   falta: number;
+  /**
+   * quantas foram CONFERIDAS NA MÃO, com um clique na linha (sem leitor).
+   * Contam para fechar a linha, mas são ditas à parte na tela e no
+   * histórico: o clique não confere a peça como o leitor confere.
+   * Opcional na leitura: separação gravada antes do campo não o tem.
+   */
+  naMao?: number;
 };
+
+/** Quantas peças da linha já têm destino: bipada, conferida na mão ou em falta. */
+export function resolvidas(i: ItemDaSeparacao): number {
+  return i.bipada + (i.naMao ?? 0) + i.falta;
+}
 
 export type ResultadoDoBipe =
   | { aceito: true; indice: number; item: ItemDaSeparacao; completa: boolean }
@@ -91,7 +103,7 @@ export function avaliarBipe(itens: ItemDaSeparacao[], entrada: string): Resultad
     return { aceito: false, motivo: "peca-errada", indice: null, frase: "Peça ERRADA: não está neste pedido." };
   }
   const item = itens[indice];
-  if (item.bipada + item.falta >= item.pedida) {
+  if (resolvidas(item) >= item.pedida) {
     return {
       aceito: false,
       motivo: "quantidade-a-mais",
@@ -100,7 +112,7 @@ export function avaliarBipe(itens: ItemDaSeparacao[], entrada: string): Resultad
     };
   }
   const novo = { ...item, bipada: item.bipada + 1 };
-  return { aceito: true, indice, item: novo, completa: novo.bipada + novo.falta >= novo.pedida };
+  return { aceito: true, indice, item: novo, completa: resolvidas(novo) >= novo.pedida };
 }
 
 /** Aplica um bipe aceito e devolve a lista nova (sem mexer na antiga). */
@@ -113,7 +125,9 @@ export function resumoDaSeparacao(itens: ItemDaSeparacao[]) {
   const pedidas = itens.reduce((s, i) => s + i.pedida, 0);
   const bipadas = itens.reduce((s, i) => s + i.bipada, 0);
   const faltas = itens.reduce((s, i) => s + i.falta, 0);
-  return { pedidas, bipadas, faltas, faltamBipar: pedidas - bipadas - faltas, completa: pedidas - bipadas - faltas <= 0 };
+  const naMao = itens.reduce((s, i) => s + (i.naMao ?? 0), 0);
+  const faltamBipar = pedidas - bipadas - naMao - faltas;
+  return { pedidas, bipadas, naMao, faltas, faltamBipar, completa: faltamBipar <= 0 };
 }
 
 /**
@@ -124,7 +138,7 @@ export function resumoDaSeparacao(itens: ItemDaSeparacao[]) {
  */
 export function podeConcluir(itens: ItemDaSeparacao[], semCodigo = 0): boolean {
   if (itens.length === 0) return semCodigo > 0;
-  return itens.every((i) => i.bipada + i.falta === i.pedida);
+  return itens.every((i) => resolvidas(i) === i.pedida);
 }
 
 /**
@@ -141,16 +155,41 @@ export function mesclarComGravado(doPedido: ItemDaSeparacao[], gravados: ItemDaS
     const g = porId.get(i.variantId);
     if (!g) return i;
     const bipada = Math.max(0, Math.min(i.pedida, g.bipada));
-    const falta = Math.max(0, Math.min(i.pedida - bipada, g.falta));
-    return { ...i, bipada, falta };
+    // a ordem do que cabe: o bipe (prova do leitor) primeiro, depois a
+    // conferência na mão, e a falta no que sobrou
+    const naMao = Math.max(0, Math.min(i.pedida - bipada, g.naMao ?? 0));
+    const falta = Math.max(0, Math.min(i.pedida - bipada - naMao, g.falta));
+    return { ...i, bipada, naMao, falta };
   });
 }
 
 /** Marca uma quantidade em falta numa linha (nunca além do que ainda não foi bipado). */
 export function declararFalta(itens: ItemDaSeparacao[], variantId: string, falta: number): ItemDaSeparacao[] {
   return itens.map((i) =>
-    i.variantId === variantId ? { ...i, falta: Math.max(0, Math.min(i.pedida - i.bipada, Math.floor(falta))) } : i
+    i.variantId === variantId ? { ...i, falta: Math.max(0, Math.min(i.pedida - i.bipada - (i.naMao ?? 0), Math.floor(falta))) } : i
   );
+}
+
+/**
+ * CONFERIR NA MÃO (sem leitor): um clique na linha fecha o que FALTA dela
+ * — o que ainda não foi bipado nem declarado em falta — como "conferido na
+ * mão"; desmarcar zera só essa parte (bipe e falta ficam). É por LINHA, não
+ * por peça: 30 regatas da mesma cor e tamanho são um clique, não trinta.
+ * Quem chama é a tela (resposta na hora) e o servidor (a contagem que vale),
+ * pela mesma função.
+ */
+export function marcarNaMao(itens: ItemDaSeparacao[], variantId: string, marcar: boolean): ItemDaSeparacao[] {
+  return itens.map((i) => {
+    if (i.variantId !== variantId) return i;
+    if (!marcar) return { ...i, naMao: 0 };
+    return { ...i, naMao: Math.max(0, i.pedida - i.bipada - i.falta) };
+  });
+}
+
+/** O que o clique na linha faz agora: marca o que falta, desmarca o que foi marcado na mão, ou nada. */
+export function acaoDoClique(i: ItemDaSeparacao): "marcar" | "desmarcar" | null {
+  if ((i.naMao ?? 0) > 0) return "desmarcar";
+  return resolvidas(i) < i.pedida ? "marcar" : null;
 }
 
 /** Lê a lista gravada (JSON) — só o que é válido; linha torta cai fora. */
@@ -172,6 +211,7 @@ export function lerItensDaSeparacao(json: string | null | undefined): ItemDaSepa
         pedida: Math.max(0, Math.floor(o.pedida)),
         bipada: typeof o.bipada === "number" ? Math.max(0, Math.floor(o.bipada)) : 0,
         falta: typeof o.falta === "number" ? Math.max(0, Math.floor(o.falta)) : 0,
+        naMao: typeof o.naMao === "number" ? Math.max(0, Math.floor(o.naMao)) : 0,
       });
     }
     return saida;
@@ -186,7 +226,8 @@ export function lerItensDaSeparacao(json: string | null | undefined): ItemDaSepa
  * navegador manda NÃO sobe contagem nenhuma (subir seria concluir "4 de 4
  * bipadas" sem um bipe confirmado, achado da revisão). O que vem do
  * navegador é só a FALTA declarada (decisão de quem está na arara), e cabe
- * no que ainda não foi bipado.
+ * no que ainda não foi bipado nem conferido na mão. A conferência na mão
+ * também é a do SERVIDOR (cada clique é gravado na porta dele).
  */
 export function conciliarContagens(
   servidor: ItemDaSeparacao[],
@@ -196,7 +237,7 @@ export function conciliarContagens(
   return servidor.map((s) => {
     const n = porId.get(s.variantId);
     if (!n) return s;
-    const falta = Math.max(0, Math.min(s.pedida - s.bipada, Math.floor(n.falta)));
+    const falta = Math.max(0, Math.min(s.pedida - s.bipada - (s.naMao ?? 0), Math.floor(n.falta)));
     return { ...s, falta };
   });
 }
