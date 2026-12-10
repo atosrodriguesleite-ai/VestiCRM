@@ -4422,10 +4422,19 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   — a LINHA inteira, não peça por peça: 30 regatas da mesma cor e tamanho
   são um toque, não trinta); tocar de novo **desmarca só o que foi na mão**
   (o que o leitor bipou e a falta declarada ficam, e a linha fechada só pelo
-  leitor nem vira botão). A linha fecha com bipada + na mão + falta = pedida
+  leitor nem vira botão). **E dá para conferir SÓ PARTE da linha** (mesmo
+  dia, o dono com o print: *"preciso de 8 alças e só tenho 4"*): o **− e o
+  +** da linha dizem QUANTAS foram conferidas na mão (`definirNaMao`), a
+  linha continua aberta e o resto fecha com bipe, com mais peças ou com a
+  falta ("não tem na arara" já abre com o que sobrou); tocar na linha
+  marcada em parte fecha o resto, e só a linha FECHADA desmarca. Aqui o
+  número VIAJA (absoluto, em ordem, pela fila dos bipes), mas **o servidor
+  o corta no que sobra da linha gravada** (pedida − bipada − falta) — a
+  tela nunca sobe a contagem além do pedido —, e quando o último pedido
+  daquela linha volta a tela fica com o que o servidor confirmou. A linha fecha com bipada + na mão + falta = pedida
   (`resolvidas`), e a linha marcada recusa bipe a mais. **A contagem
-  continua sendo a do SERVIDOR**: a tela manda só QUAL linha e se marca ou
-  desmarca — número nenhum —, pela mesma fila em ordem dos bipes, e o
+  continua sendo a do SERVIDOR**: o toque manda QUAL linha e quantas (o
+  número é cortado lá), pela mesma fila em ordem dos bipes, e o
   servidor calcula sobre o gravado, sob a MESMA trava por pedido, o mesmo
   "pedido ainda na fila" e o mesmo carimbo visto do bipe; quem marca assume
   a separação; marcação que o servidor não registrou é **desfeita na tela,

@@ -269,6 +269,19 @@ async function main() {
   check("na mão: conclui, e a resposta separa o bipado (1) do conferido na mão (4)", "ok" in okM && okM.pecas === 1 && okM.naMao === 4);
   const evM = await db.orderEvent.findMany({ where: { orderId: manual.id, type: "SEPARACAO" } });
   check("na mão: o histórico DIZ quantas foram bipadas e quantas conferidas na mão", evM.some((e) => e.description.includes("Separado por Lara: 1 peça bipada e 4 conferidas na mão (clique), de 5")));
+  // SÓ PARTE DA LINHA: "preciso de 3 e só tenho 2" — o − e o + mandam o número
+  const parte = await mk(23, "PAGO", { paidAt: new Date() });
+  await item(parte.id, vM.id, 3);
+  const q2 = await registrarNaMao(sLara, parte.id, vM.id, 2);
+  check("parte: 2 de 3 conferidas na mão, a linha fica aberta", "ok" in q2 && q2.item.naMao === 2);
+  check("parte: com 1 por resolver, não conclui", "erro" in (await concluirSeparacao(sLara, parte.id, [])));
+  const q9 = await registrarNaMao(sLara, parte.id, vM.id, 99);
+  check("parte: número além do pedido é cortado pelo servidor (3)", "ok" in q9 && q9.item.naMao === 3);
+  await registrarNaMao(sLara, parte.id, vM.id, 2);
+  const okP = await concluirSeparacao(sLara, parte.id, [{ variantId: vM.id, falta: 1 }]);
+  check("parte: 2 na mão + 1 em falta conclui", "ok" in okP && okP.naMao === 2 && okP.faltas === 1);
+  const evP = await db.orderEvent.findMany({ where: { orderId: parte.id, type: "SEPARACAO" } });
+  check("parte: o histórico diz 2 de 3 na mão e a falta", evP.some((e) => e.description.includes("2 de 3") && e.description.includes("FALTOU")));
   const soMao = await mk(21, "PAGO", { paidAt: new Date() });
   await item(soMao.id, vG.id, 2);
   await registrarNaMao(sLara, soMao.id, vG.id, true);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Hand, Loader2, ScanBarcode, User, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Hand, Loader2, Minus, Plus, ScanBarcode, User, X } from "lucide-react";
 import { Card } from "@/components/ui";
 import { timeShort } from "@/lib/format";
 import {
@@ -11,7 +11,7 @@ import {
   aplicarBipe,
   avaliarBipe,
   declararFalta,
-  marcarNaMao,
+  definirNaMao,
   podeConcluir,
   resolvidas,
   resumoDaSeparacao,
@@ -141,6 +141,10 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
   const fila = useRef<Promise<void>>(Promise.resolve());
   /** bipes aceitos aqui que o servidor ainda NÃO confirmou (sem conexão): concluir tenta de novo antes */
   const naoEnviados = useRef<string[]>([]);
+  /** conferidas na mão que o SERVIDOR confirmou, por linha — para onde a tela volta quando ele recusa */
+  const naMaoNoServidor = useRef(new Map(inicial.itens.map((i) => [i.variantId, i.naMao ?? 0])));
+  /** pedidos de "na mão" ainda na fila, por linha */
+  const emVoo = useRef(new Map<string, number>());
   const [pendentes, setPendentes] = useState(0);
 
   const resumo = resumoDaSeparacao(itens);
@@ -183,6 +187,8 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         return;
       }
       setItens(d.itens);
+      // o que o servidor tem AGORA é para onde uma marcação recusada volta
+      naMaoNoServidor.current = new Map(d.itens.map((i) => [i.variantId, i.naMao ?? 0]));
       setQuem(d.quem);
       setJaSeparadoEm(d.jaSeparadoEm);
       setUltimo(null);
@@ -268,32 +274,57 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
    * só existe aqui faria o concluir ser recusado sem a pessoa entender.
    */
   function alternarNaMao(variantId: string) {
+    const linha = itensRef.current.find((i) => i.variantId === variantId);
+    const acao = linha ? acaoDoClique(linha) : null;
+    if (!linha || !acao) return;
+    mudarNaMao(variantId, acao === "marcar" ? linha.pedida - linha.bipada - linha.falta : 0, acao === "marcar");
+  }
+
+  /**
+   * QUANTAS da linha foram conferidas na mão: o toque na peça pede "todas"
+   * ou "nenhuma"; o − e o + pedem uma a mais ou a menos ("preciso de 8 e só
+   * tenho 4"). Vai o número ABSOLUTO, em ordem, na fila dos bipes (toques
+   * seguidos na mesma linha viram uma ida só); quando o último volta, a tela
+   * fica com o que o SERVIDOR confirmou — o que ele recusou some daqui, com
+   * a frase.
+   */
+  function mudarNaMao(variantId: string, pedido: number, linhaInteira?: boolean) {
     const indice = itensRef.current.findIndex((i) => i.variantId === variantId);
     const linha = itensRef.current[indice];
-    const acao = linha ? acaoDoClique(linha) : null;
-    if (!linha || !acao || concluindo) return;
+    if (!linha || concluindo) return;
+    const antes = linha.naMao ?? 0;
+    const novos = definirNaMao(itensRef.current, variantId, pedido);
+    const quantidade = novos[indice].naMao ?? 0;
+    if (quantidade === antes) return;
     // O FOCO SAI DO BOTÃO: o leitor é um teclado, e o Enter dele ATIVARIA o
     // botão em foco — o bipe seguinte desmarcava esta linha sem contar a
     // peça (achado da revisão). No computador volta para o campo do leitor;
     // no toque só solta (focar o campo subiria o teclado a cada peça).
     if (typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches) campo.current?.focus();
     else (document.activeElement as HTMLElement | null)?.blur?.();
-    const marcar = acao === "marcar";
-    const novos = marcarNaMao(itensRef.current, variantId, marcar);
+    const subiu = quantidade > antes;
     setItens(novos);
-    setUltimo(marcar ? { indice, aceito: true } : null);
+    setUltimo(subiu ? { indice, aceito: true } : null);
     setQuem((q) => (q && q.id === meuId ? q : { id: meuId, nome: "você", desde: new Date().toISOString() }));
     const nome = `${linha.rotulo} ${linha.detalhe}`.trim();
-    if (marcar) tocar(true);
+    if (subiu) tocar(true);
     const meuAviso: Aviso = {
       tom: "ok",
-      texto: marcar ? `✓ ${nome}: ${novos[indice].naMao} conferida(s) na mão` : `${nome} desmarcada`,
+      texto: quantidade > 0 ? `✓ ${nome}: ${quantidade} conferida${quantidade === 1 ? "" : "s"} na mão` : `${nome} desmarcada`,
       em: Date.now(),
     };
     setAviso(meuAviso);
+    emVoo.current.set(variantId, (emVoo.current.get(variantId) ?? 0) + 1);
     fila.current = fila.current.then(async () => {
+      const restam = (emVoo.current.get(variantId) ?? 1) - 1;
+      emVoo.current.set(variantId, restam);
+      // O NÚMERO É ABSOLUTO: com um toque mais novo desta linha já na fila,
+      // este não precisa ir — 17 toques no + são uma ou duas idas ao
+      // servidor, não 17 (achado da revisão)
+      if (restam > 0) return;
       let erro = "";
       let fora = false;
+      let cortou = false;
       // bipe que ficou sem conexão vai ANTES: senão o servidor fecharia a
       // linha inteira "na mão" e recusaria esses bipes depois, e o histórico
       // diria "na mão" para peça que o leitor conferiu (achado da revisão)
@@ -308,12 +339,19 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         const r = await fetch(`/api/etiquetas/separacao/${inicial.orderId}/na-mao`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ variantId, marcar, carimbo: inicial.jaSeparadoEm }),
+          // `marcar` só acompanha o toque na linha inteira: o servidor de
+          // antes do − e + (os minutos do deploy) só entende ele
+          body: JSON.stringify({ variantId, quantidade, ...(linhaInteira ? { marcar: true } : {}), carimbo: inicial.jaSeparadoEm }),
         });
+        const d = await r.json().catch(() => null);
         if (!r.ok) {
-          const d = await r.json().catch(() => null);
           if (d?.motivo === "concluida-fora") fora = true;
           else erro = d?.error ?? "O servidor não registrou a marcação.";
+        } else {
+          // o que o servidor GRAVOU (ele corta no que sobra da linha)
+          const gravado = typeof d?.item?.naMao === "number" ? d.item.naMao : quantidade;
+          naMaoNoServidor.current.set(variantId, gravado);
+          cortou = gravado !== quantidade;
         }
       } catch {
         erro = "Sem conexão: a marcação não foi registrada. Toque de novo quando a conexão voltar.";
@@ -322,8 +360,23 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         setEncerradaFora(true);
         return;
       }
+      // só o ÚLTIMO toque da linha acerta a tela (os anteriores nem foram):
+      // ela fica com o que o servidor confirmou
+      if ((emVoo.current.get(variantId) ?? 0) === 0) {
+        const confirmado = naMaoNoServidor.current.get(variantId) ?? 0;
+        const atual = itensRef.current.find((i) => i.variantId === variantId)?.naMao ?? 0;
+        if (atual !== confirmado) setItens(definirNaMao(itensRef.current, variantId, confirmado));
+      }
+      // O SERVIDOR GRAVOU OUTRO NÚMERO: a linha lá não é a que esta tela vê
+      // (outra pessoa bipou ou marcou a mesma peça em outra tela). Sem reler,
+      // a linha ficava aberta aqui para sempre com o servidor já fechado
+      // (achado da revisão). Vai para o FIM da fila: o que foi feito depois
+      // deste toque chega ao servidor antes da releitura.
+      if (cortou) {
+        setErroServidor("Essa peça já tinha conferência em outra tela. A contagem foi atualizada com a do servidor.");
+        fila.current = fila.current.then(() => recarregar());
+      }
       if (erro) {
-        setItens(marcarNaMao(itensRef.current, variantId, !marcar));
         setUltimo(null);
         // só o aviso DESTA marcação sai: o de um bipe mais novo fica
         setAviso((a) => (a === meuAviso ? null : a));
@@ -570,7 +623,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         {itens.length > 0 && (
           <p className="mt-1 text-xs text-gray-500 flex items-start gap-1.5">
             <Hand className="size-3.5 mt-0.5 shrink-0" />
-            <span>Sem leitor? Toque na peça da lista para marcar como conferida. Tocou errado, toque de novo para desmarcar.</span>
+            <span>Sem leitor? Toque na peça para marcar todas como conferidas (toque de novo para desmarcar). Tem só parte? Use o − e o + da linha e marque o resto em “não tem na arara”.</span>
           </p>
         )}
       </Card>
@@ -619,9 +672,30 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                   );
                 })()}
                 <div className="text-right shrink-0">
-                  <div className="text-sm font-semibold tabular-nums">
-                    {i.bipada + naMaoDaLinha}
-                    <span className="text-gray-400 font-normal"> / {i.pedida}</span>
+                  <div className="flex items-center justify-end gap-1.5">
+                    {/* SÓ PARTE DA LINHA: − e + de uma em uma ("preciso de 8 e só tenho 4") */}
+                    <button
+                      type="button"
+                      onClick={() => mudarNaMao(i.variantId, naMaoDaLinha - 1)}
+                      disabled={naMaoDaLinha === 0}
+                      aria-label={`Uma a menos conferida na mão: ${i.rotulo} ${i.detalhe}`}
+                      className="size-8 rounded-full border border-gray-200 text-gray-600 flex items-center justify-center hover:bg-gray-50 active:bg-gray-100 disabled:opacity-30 disabled:pointer-events-none"
+                    >
+                      <Minus className="size-4" />
+                    </button>
+                    <div className="text-sm font-semibold tabular-nums min-w-[3.25rem] text-center">
+                      {i.bipada + naMaoDaLinha}
+                      <span className="text-gray-400 font-normal"> / {i.pedida}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => mudarNaMao(i.variantId, naMaoDaLinha + 1)}
+                      disabled={fechada}
+                      aria-label={`Uma a mais conferida na mão: ${i.rotulo} ${i.detalhe}`}
+                      className="size-8 rounded-full border border-gray-200 text-gray-600 flex items-center justify-center hover:bg-gray-50 active:bg-gray-100 disabled:opacity-30 disabled:pointer-events-none"
+                    >
+                      <Plus className="size-4" />
+                    </button>
                   </div>
                   {faltaDe?.variantId === i.variantId ? (
                     <form

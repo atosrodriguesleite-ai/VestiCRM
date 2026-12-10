@@ -14,6 +14,7 @@ import {
   conciliarContagens,
   declararFalta,
   marcarNaMao,
+  definirNaMao,
   lerItensDaSeparacao,
   mesclarComGravado,
   podeConcluir,
@@ -418,7 +419,8 @@ export async function registrarNaMao(
   user: SessionUser,
   orderId: string,
   variantId: string,
-  marcar: boolean,
+  /** true = fecha o que falta da linha; false = desmarca; NÚMERO = quantas foram conferidas na mão (cortado no que sobra da linha) */
+  alvo: boolean | number,
   carimboVisto?: string | null
 ): Promise<{ ok: true; item: ItemDaSeparacao } | RecusaDaSeparacao> {
   const pedido = await db.order.findFirst({ where: { ...orderScope(user), id: orderId }, select: { id: true } });
@@ -429,7 +431,7 @@ export async function registrarNaMao(
     if ("erro" in aberta) return aberta;
     const antes = aberta.itens.find((i) => i.variantId === variantId);
     if (!antes) return { erro: "Essa peça não está no pedido." };
-    const itens = marcarNaMao(aberta.itens, variantId, marcar);
+    const itens = typeof alvo === "number" ? definirNaMao(aberta.itens, variantId, alvo) : marcarNaMao(aberta.itens, variantId, alvo);
     const item = itens.find((i) => i.variantId === variantId)!;
     if ((item.naMao ?? 0) !== (antes.naMao ?? 0)) {
       const ativa = await garantirAtiva(tx, user, orderId, aberta);

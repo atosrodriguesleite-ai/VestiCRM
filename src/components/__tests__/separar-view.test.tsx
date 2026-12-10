@@ -45,21 +45,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const linha = (nome: RegExp) => screen.getByRole("button", { name: nome });
+// a LINHA é o botão sem aria-label; o − e o + da linha têm rótulo próprio
+const linhas = (nome: RegExp) => screen.queryAllByRole("button", { name: nome }).filter((b) => !b.getAttribute("aria-label"));
+const linha = (nome: RegExp) => {
+  const [b] = linhas(nome);
+  if (!b) throw new Error(`linha ${nome} não é botão`);
+  return b;
+};
 
 describe("RN-060: separar sem leitor, com clique na peça", () => {
-  it("o toque fecha a LINHA inteira como conferida na mão, e manda ao servidor só qual linha e marcar", async () => {
+  it("o toque fecha a LINHA inteira como conferida na mão, e manda ao servidor a linha e quantas", async () => {
     render(<SepararView inicial={inicial} meuId="eu" />);
     const botao = linha(/Preto · M/);
     expect(botao.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(botao);
     expect(linha(/Preto · M/).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(/30 conferidas na mão/)).toBeTruthy();
+    expect(screen.getAllByText(/30 conferidas na mão/).length).toBeGreaterThan(0);
     // o contador do topo diz que foi na mão, não "bipadas"
     expect(screen.getByText(/peças conferidas · 30 na mão/)).toBeTruthy();
     await waitFor(() => expect(chamadas.length).toBe(1));
     expect(chamadas[0].url).toBe("/api/etiquetas/separacao/p1/na-mao");
-    expect(chamadas[0].corpo).toEqual({ variantId: "va", marcar: true, carimbo: null });
+    expect(chamadas[0].corpo).toEqual({ variantId: "va", quantidade: 30, marcar: true, carimbo: null });
   });
 
   it("tocar de novo DESMARCA (erro na separação) e a linha volta a pedir as 30", async () => {
@@ -68,8 +74,9 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
     fireEvent.click(linha(/Preto · M/));
     expect(linha(/Preto · M/).getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByText(/conferidas na mão/)).toBeNull();
-    await waitFor(() => expect(chamadas.length).toBe(2));
-    expect(chamadas[1].corpo).toMatchObject({ variantId: "va", marcar: false });
+    // dois toques seguidos: vai só o estado final (nenhuma na mão)
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    expect(chamadas[0].corpo).toMatchObject({ variantId: "va", quantidade: 0 });
   });
 
   it("concluir só libera com TODAS as linhas marcadas, e espera os cliques chegarem ao servidor", async () => {
@@ -112,7 +119,7 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
     fireEvent.change(screen.getByLabelText("Quantidade em falta"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "ok" }));
     fireEvent.click(linha(/Preto · M/));
-    expect(screen.getByText(/26 conferidas na mão/)).toBeTruthy();
+    expect(screen.getAllByText(/26 conferidas na mão/).length).toBeGreaterThan(0);
     await waitFor(() => expect(chamadas.length).toBe(2));
     expect(chamadas.map((c) => c.url.split("/").pop())).toEqual(["falta", "na-mao"]);
     expect(chamadas[0].corpo).toMatchObject({ variantId: "va", falta: 4 });
@@ -121,7 +128,60 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
   it("linha fechada pelo LEITOR não vira botão: o clique não desfaz bipe", () => {
     const comBipe = { ...inicial, itens: [{ ...inicial.itens[1], bipada: 2 }, inicial.itens[0]] };
     render(<SepararView inicial={comBipe} meuId="eu" />);
-    expect(screen.queryByRole("button", { name: /Branco · G/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /Preto · M/ })).toBeTruthy();
+    expect(linhas(/Branco · G/)).toEqual([]);
+    expect(linha(/Preto · M/)).toBeTruthy();
+    // e o + dela fica apagado: não há o que marcar numa linha que o leitor fechou
+    expect((screen.getByRole("button", { name: /Uma a mais conferida na mão: Regata Alça Branco · G/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("SÓ PARTE da linha: o + marca de uma em uma, o − tira, e a linha continua aberta (preciso de 30, tenho 2)", async () => {
+    render(<SepararView inicial={inicial} meuId="eu" />);
+    const mais = () => screen.getByRole("button", { name: /Uma a mais conferida na mão: Regata Alça Preto · M/ });
+    const menos = () => screen.getByRole("button", { name: /Uma a menos conferida na mão: Regata Alça Preto · M/ });
+    expect((menos() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(mais());
+    fireEvent.click(mais());
+    fireEvent.click(mais());
+    fireEvent.click(menos());
+    expect(screen.getAllByText(/2 conferidas na mão/).length).toBeGreaterThan(0);
+    // a linha segue ABERTA: não conclui com 28 por resolver
+    expect((screen.getByRole("button", { name: /Concluir separação/ }) as HTMLButtonElement).disabled).toBe(true);
+    // o número é ABSOLUTO: quatro toques seguidos são UMA ida, com o último (2)
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    expect(chamadas[0].url).toBe("/api/etiquetas/separacao/p1/na-mao");
+    expect(chamadas[0].corpo).toEqual({ variantId: "va", quantidade: 2, carimbo: null });
+    // o toque na linha marcada em parte FECHA o resto (não desmarca)
+    fireEvent.click(linha(/Preto · M/));
+    expect(screen.getAllByText(/30 conferidas na mão/).length).toBeGreaterThan(0);
+  });
+
+  it("o + que o servidor recusa volta para o que ele confirmou, não para zero", async () => {
+    let n = 0;
+    responder = () =>
+      ++n === 1
+        ? new Response(JSON.stringify({ ok: true, item: { variantId: "va", naMao: 1 } }), { status: 200 })
+        : new Response(JSON.stringify({ error: "Este pedido não está mais na fila." }), { status: 409 });
+    render(<SepararView inicial={inicial} meuId="eu" />);
+    const mais = () => screen.getByRole("button", { name: /Uma a mais conferida na mão: Regata Alça Preto · M/ });
+    fireEvent.click(mais());
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    fireEvent.click(mais());
+    await waitFor(() => expect(screen.getByText(/não está mais na fila/)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/1 conferida na mão/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/2 conferidas na mão/)).toBeNull();
+  });
+  it("o servidor GRAVOU outro número (outra tela bipou a mesma peça): a tela relê a contagem de lá, não fica presa", async () => {
+    // lá a linha já tinha 25 bipadas: das 30 pedidas pela tela, o servidor grava 5
+    const doServidor = { ...inicial, itens: [{ ...inicial.itens[0], bipada: 25, naMao: 5 }, inicial.itens[1]] };
+    responder = (url) =>
+      url.endsWith("/na-mao")
+        ? new Response(JSON.stringify({ ok: true, item: doServidor.itens[0] }), { status: 200 })
+        : new Response(JSON.stringify(doServidor), { status: 200 });
+    render(<SepararView inicial={inicial} meuId="eu" />);
+    fireEvent.click(linha(/Preto · M/));
+    await waitFor(() => expect(chamadas.map((c) => c.url.split("/").pop())).toEqual(["na-mao", "p1"]));
+    await waitFor(() => expect(screen.getByText(/outra tela/)).toBeTruthy());
+    // 25 bipadas + 5 na mão = 30: a linha está FECHADA aqui também
+    expect(linha(/Preto · M/).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByText(/5 conferidas na mão/).length).toBeGreaterThan(0);
   });
 });

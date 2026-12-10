@@ -179,17 +179,33 @@ export function declararFalta(itens: ItemDaSeparacao[], variantId: string, falta
  * pela mesma função.
  */
 export function marcarNaMao(itens: ItemDaSeparacao[], variantId: string, marcar: boolean): ItemDaSeparacao[] {
+  return definirNaMao(itens, variantId, marcar ? Number.MAX_SAFE_INTEGER : 0);
+}
+
+/**
+ * SÓ PARTE DA LINHA (pedido do dono, 10/12/2026: "preciso de 8 e só tenho 4"):
+ * o − e o + da linha dizem QUANTAS foram conferidas na mão. O número pedido
+ * nunca passa do que sobra da linha (pedida − bipada − falta) nem desce de
+ * zero — quem chama pode pedir "todas" com um número grande. O resto da
+ * linha continua aberto: fecha com bipe, com mais peças ou com a falta.
+ */
+export function definirNaMao(itens: ItemDaSeparacao[], variantId: string, quantidade: number): ItemDaSeparacao[] {
   return itens.map((i) => {
     if (i.variantId !== variantId) return i;
-    if (!marcar) return { ...i, naMao: 0 };
-    return { ...i, naMao: Math.max(0, i.pedida - i.bipada - i.falta) };
+    const teto = Math.max(0, i.pedida - i.bipada - i.falta);
+    const n = Number.isFinite(quantidade) ? Math.floor(quantidade) : 0;
+    return { ...i, naMao: Math.max(0, Math.min(teto, n)) };
   });
 }
 
-/** O que o clique na linha faz agora: marca o que falta, desmarca o que foi marcado na mão, ou nada. */
+/**
+ * O que o toque na linha faz agora: com peça ainda aberta, fecha o que falta
+ * (inclusive a linha marcada só em parte pelo − e +); fechada com peça
+ * conferida na mão, desmarca; fechada só por bipe ou falta, nada.
+ */
 export function acaoDoClique(i: ItemDaSeparacao): "marcar" | "desmarcar" | null {
-  if ((i.naMao ?? 0) > 0) return "desmarcar";
-  return resolvidas(i) < i.pedida ? "marcar" : null;
+  if (resolvidas(i) < i.pedida) return "marcar";
+  return (i.naMao ?? 0) > 0 ? "desmarcar" : null;
 }
 
 /** Lê a lista gravada (JSON) — só o que é válido; linha torta cai fora. */

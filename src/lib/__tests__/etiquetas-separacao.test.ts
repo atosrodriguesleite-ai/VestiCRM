@@ -9,6 +9,7 @@ import {
   declararFalta,
   lerItensDaSeparacao,
   marcarNaMao,
+  definirNaMao,
   mesclarComGravado,
   resolvidas,
   pacoteMudou,
@@ -138,6 +139,27 @@ describe("RN-060: concluir", () => {
 });
 
 describe("RN-060: conferir na mão, sem leitor (o clique na peça)", () => {
+  it("SÓ PARTE da linha (preciso de 8, tenho 4): o número é cortado no que sobra, a linha fica aberta e o resto vira falta", () => {
+    let itens: ItemDaSeparacao[] = [{ variantId: "va", rotulo: "Regata Alça", detalhe: "Azul Marinho · P", codigo: A, pedida: 8, bipada: 0, falta: 0 }];
+    itens = definirNaMao(itens, "va", 4);
+    expect(itens[0]).toMatchObject({ bipada: 0, naMao: 4, falta: 0 });
+    expect(podeConcluir(itens)).toBe(false);
+    // tocar na linha marcada em parte fecha o resto — não desmarca
+    expect(acaoDoClique(itens[0])).toBe("marcar");
+    itens = declararFalta(itens, "va", 99); // a falta nunca passa do que sobra
+    expect(itens[0]).toMatchObject({ naMao: 4, falta: 4 });
+    expect(podeConcluir(itens)).toBe(true);
+    expect(acaoDoClique(itens[0])).toBe("desmarcar");
+    // número torto não vira contagem: além do teto, negativo, quebrado, NaN
+    expect(definirNaMao(itens, "va", 99)[0].naMao).toBe(4); // 8 − 4 de falta
+    expect(definirNaMao(itens, "va", -3)[0].naMao).toBe(0);
+    expect(definirNaMao(itens, "va", 2.9)[0].naMao).toBe(2);
+    expect(definirNaMao(itens, "va", Number.NaN)[0].naMao).toBe(0);
+    // e o bipe fecha o que a mão deixou aberto
+    const comBipe = definirNaMao([{ ...itens[0], falta: 0, bipada: 3, naMao: 0 }], "va", 99);
+    expect(comBipe[0].naMao).toBe(5);
+  });
+
   it("um clique fecha o que FALTA da linha — a linha inteira, não peça por peça", () => {
     let itens = pedido();
     expect(acaoDoClique(itens[0])).toBe("marcar");
@@ -199,18 +221,18 @@ describe("RN-060: conferir na mão, sem leitor (o clique na peça)", () => {
     expect(podeConcluir(c)).toBe(false); // falta a linha B
   });
 
-  it("a porta do clique passa pela trava e pelo carimbo do bipe, e a QUANTIDADE é do servidor", () => {
+  it("a porta do clique passa pela trava e pelo carimbo do bipe, e o número da tela é CORTADO pelo servidor", () => {
     const src = ler("src/lib/etiquetas/separacao.ts");
     const f = src.slice(src.indexOf("export async function registrarNaMao"), src.indexOf("export async function concluirSeparacao"));
     expect(f).toContain("orderScope(user)");
     expect(f).toContain("travarPedido(tx, orderId)");
     expect(f).toContain("separacaoAberta(tx, user, orderId, carimboVisto)");
-    expect(f).toContain("marcarNaMao(aberta.itens, variantId, marcar)");
-    // a rota só aceita QUAL linha e marcar/desmarcar — nenhum número vem da tela
+    // o número do − e + passa pela régua pura, que o corta no que sobra da linha
+    expect(f).toContain("definirNaMao(aberta.itens, variantId, alvo)");
+    expect(f).toContain("marcarNaMao(aberta.itens, variantId, alvo)");
     const rota = ler("src/app/api/etiquetas/separacao/[orderId]/na-mao/route.ts");
     expect(rota).toContain("porteiraEtiquetas()");
-    expect(rota).toContain("marcar: z.boolean()");
-    expect(rota).not.toContain("z.number()");
+    expect(rota).toContain("quantidade: z.number().int().min(0)");
   });
 });
 
