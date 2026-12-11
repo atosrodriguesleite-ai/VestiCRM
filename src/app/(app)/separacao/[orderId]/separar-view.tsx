@@ -408,6 +408,29 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
     if (!faltaDe) return;
     const variantId = faltaDe.variantId;
     const n = Math.max(0, Math.floor(Number(faltaDe.valor) || 0));
+    await enviarProducao(variantId, n);
+  }
+
+  /**
+   * TUDO O QUE FALTA, DE UMA VEZ (relato do dono, 11/12/2026: pedido com oito
+   * linhas sem peça, e a opção de produção escondida atrás do link de cada
+   * linha — ele não achou). Manda para a produção só o que está SEM destino
+   * (o conferido, a falta e o que já está na produção ficam), linha a linha,
+   * pela MESMA porta — o servidor corta e registra cada uma no histórico.
+   */
+  async function mandarTudoParaProducao() {
+    const abertas = itensRef.current.filter((i) => semDestino(i) > 0);
+    const total = abertas.reduce((s, i) => s + semDestino(i), 0);
+    if (total === 0) return;
+    if (!window.confirm(`Mandar para a produção as ${total} peça${total === 1 ? "" : "s"} que ainda não foram conferidas? O pedido fica esperando por elas.`)) return;
+    for (const i of abertas) {
+      const atual = itensRef.current.find((x) => x.variantId === i.variantId);
+      if (!atual || semDestino(atual) === 0) continue;
+      await enviarProducao(atual.variantId, (atual.producao ?? 0) + semDestino(atual));
+    }
+  }
+
+  async function enviarProducao(variantId: string, n: number) {
     const novos = passarParaProducao(itensRef.current, variantId, n);
     setItens(novos);
     setFaltaDe(null);
@@ -801,8 +824,10 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                           setFaltaDe({ variantId: i.variantId, // o campo abre com TUDO o que não tem na arara (produção + falta): o botão escolhido diz para onde vai
                           valor: String(naProducao + i.falta > 0 ? naProducao + i.falta : i.pedida - i.bipada - naMaoDaLinha) })
                         }
-                        className={`text-[11px] hover:underline ${naProducao > 0 ? "text-violet-700" : "text-amber-700"}`}
+                        title="Não tem a peça? Escolha: vai para a produção (o pedido espera) ou o pacote sai sem ela"
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${naProducao > 0 ? "border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}
                       >
+                        <Scissors className="size-3" aria-hidden />
                         {naProducao > 0 ? "mudar produção" : i.falta > 0 ? "mudar falta" : "não tem na arara"}
                       </button>
                     ) : null
@@ -855,6 +880,16 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
               ? `Esperando ${resumo.producao} peça${resumo.producao === 1 ? "" : "s"} da produção. Pode voltar para a fila: o pedido fica guardado em “Para produção”.`
               : `Faltam ${resumo.faltamBipar} peça${resumo.faltamBipar === 1 ? "" : "s"}. Bipe ou toque na peça para conferir, ou marque “não tem na arara” na linha.`}
           </span>
+        )}
+        {!pode && !encerradaFora && resumo.faltamBipar - resumo.producao > 0 && (
+          <button
+            type="button"
+            onClick={() => void mandarTudoParaProducao()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-800 text-sm font-semibold px-4 py-2.5 transition"
+          >
+            <Scissors className="size-4" />
+            Mandar para a produção as {resumo.faltamBipar - resumo.producao} que faltam
+          </button>
         )}
         {pendentes > 0 && <span className="text-xs text-rose-700">{pendentes} bipe(s) sem conexão — vão junto ao concluir.</span>}
         <button

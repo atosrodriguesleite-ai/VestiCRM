@@ -247,4 +247,29 @@ describe("RN-116: a peça que não tem na arara vai para a produção e o pedido
     await waitFor(() => expect(screen.getByText(/não está mais na fila/)).toBeTruthy());
     await waitFor(() => expect(screen.queryByText(/na produção/)).toBeNull());
   });
+
+  it("'Mandar para a produção as N que faltam' manda TODAS as linhas abertas de uma vez, só o que está sem destino, e pergunta antes", async () => {
+    // o servidor confirma a quantidade que recebeu
+    responder = () => {
+      const ultima = chamadas[chamadas.length - 1];
+      return new Response(JSON.stringify({ ok: true, item: { producao: ultima.corpo.quantidade } }), { status: 200 });
+    };
+    const confirmar = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirmar);
+    const parte = { ...inicial, itens: [{ ...inicial.itens[0], naMao: 10 }, inicial.itens[1]] };
+    render(<SepararView inicial={parte} meuId="eu" />);
+    const botao = screen.getByRole("button", { name: /Mandar para a produção as 22 que faltam/ });
+    fireEvent.click(botao); // "não": nada muda
+    expect(chamadas.length).toBe(0);
+    confirmar.mockReturnValue(true);
+    fireEvent.click(botao);
+    await waitFor(() => expect(chamadas.length).toBe(2));
+    expect(chamadas.map((c) => [c.url.endsWith("/producao"), c.corpo.variantId, c.corpo.quantidade])).toEqual([
+      [true, "va", 20], // 30 pedidas − 10 conferidas na mão
+      [true, "vb", 2],
+    ]);
+    expect(screen.getByText(/Esperando 22 peças da produção/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Mandar para a produção as/ })).toBeNull();
+    expect((screen.getByRole("button", { name: /Concluir separação/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

@@ -4578,7 +4578,12 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   (`ItemDaSeparacao.producao`): na linha, "não tem na arara" abre a
   quantidade e DOIS botões — **"vai para produção"** (a confecção faz, o
   pedido espera) e **"sai sem ela"** (a falta de sempre, RN-060); Enter no
-  campo não escolhe por ninguém; (2) **a peça na produção NÃO fecha a
+  campo não escolhe por ninguém; e, como a escolha ficava escondida atrás do
+  link de cada linha (relato do dono no dia seguinte, com oito linhas sem
+  peça: *"não vejo a opção de enviar para produção"*), o link virou botão à
+  vista e o rodapé ganhou **"Mandar para a produção as N que faltam"** —
+  manda de uma vez só o que está SEM destino (`mandarTudoParaProducao`,
+  pergunta antes, linha a linha pela mesma porta); (2) **a peça na produção NÃO fecha a
   linha**: `resolvidas` não a conta, então `podeConcluir` segue falso e o
   servidor recusa a conclusão dizendo quantas peças o pedido espera — e a
   falta mandada pela tela na conclusão **não engole** o que o servidor tem na
