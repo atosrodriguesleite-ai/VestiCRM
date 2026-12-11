@@ -53,7 +53,7 @@ export default async function FolhaDeProducaoPage() {
           <span className="text-[11px] text-gray-600">emitida em {emitidaEm}</span>
         </div>
         <p className="text-[11px] text-gray-600">
-          Peças de pedidos pagos que não tinha na arara · {total} {total === 1 ? "peça" : "peças"} · {comProducao.length}{" "}
+          Peças de pedidos pagos que não tinha no estoque · {total} {total === 1 ? "peça" : "peças"} · {comProducao.length}{" "}
           {comProducao.length === 1 ? "pedido esperando" : "pedidos esperando"}
           {cortada && <b> · ATENÇÃO: a lista olhou só os {pedidos.length} pedidos mais antigos</b>}
         </p>

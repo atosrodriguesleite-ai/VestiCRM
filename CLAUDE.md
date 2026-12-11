@@ -4575,7 +4575,7 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   ESPERA a produção** (nada sai incompleto sem alguém decidir) e **a lista
   mora na Separação** (vale para toda loja com o módulo, com ou sem o módulo
   Produção). Seis réguas: (1) **a linha ganha um terceiro destino**
-  (`ItemDaSeparacao.producao`): na linha, "não tem na arara" abre a
+  (`ItemDaSeparacao.producao`): na linha, o botão **"não tem no estoque"** (chamava "não tem na arara" até 11/12/2026; o dono pediu a troca do nome) abre a
   quantidade e DOIS botões — **"vai para produção"** (a confecção faz, o
   pedido espera) e **"sai sem ela"** (a falta de sempre, RN-060); Enter no
   campo não escolhe por ninguém; e, como a escolha ficava escondida atrás do

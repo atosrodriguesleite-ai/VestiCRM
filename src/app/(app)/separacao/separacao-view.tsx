@@ -78,7 +78,7 @@ function textoDoFrete(f: LinhaDaFila["frete"]): string | null {
 /** Os cartões do topo: cada um é um número E o filtro que abre a lista dele. */
 const CARTOES: { visao: Visao; rotulo: string; dica: string; icone: typeof Clock; tom: "neutro" | "atencao" | "alerta" | "feito" }[] = [
   { visao: "separar", rotulo: "A separar", dica: "pagos, esperando o leitor", icone: ScanBarcode, tom: "neutro" },
-  { visao: "producao", rotulo: "Para produção", dica: "peças que não tinha na arara", icone: Scissors, tom: "atencao" },
+  { visao: "producao", rotulo: "Para produção", dica: "peças que não tinha no estoque", icone: Scissors, tom: "atencao" },
   { visao: "aguardando", rotulo: "Aguardando envio", dica: "separados, falta despachar", icone: PackageCheck, tom: "neutro" },
   { visao: "hoje", rotulo: "Saem hoje", dica: "previsão para hoje ou vencida", icone: CalendarClock, tom: "atencao" },
   { visao: "parados", rotulo: "Parados", dica: "pagos há 2 dias úteis ou mais", icone: AlarmClock, tom: "alerta" },
@@ -96,7 +96,7 @@ const TITULO: Record<Visao, string> = {
 
 const VAZIO: Record<Visao, { titulo: string; dica: string }> = {
   separar: { titulo: "Nada para separar agora.", dica: "Todo pedido pago que ainda não foi separado aparece aqui, do mais antigo para o mais novo." },
-  producao: { titulo: "Nenhuma peça na produção.", dica: "Ao separar, a peça que não tem na arara pode ser passada para a produção — ela aparece aqui, com o pedido a que pertence." },
+  producao: { titulo: "Nenhuma peça na produção.", dica: "Ao separar, a peça que não tem no estoque pode ser passada para a produção — ela aparece aqui, com o pedido a que pertence." },
   aguardando: { titulo: "Nenhum pacote esperando envio.", dica: "Pedido separado que ainda não foi marcado como enviado aparece aqui." },
   hoje: { titulo: "Nada marcado para sair hoje.", dica: "Marque a previsão de envio em cada pedido e os de hoje aparecem aqui." },
   parados: { titulo: "Nenhum pedido parado. 👏", dica: "Aqui entra o pedido pago há 2 dias úteis ou mais que ainda está na loja." },
@@ -290,7 +290,7 @@ export function SeparacaoView({
           Só entra pedido <b>pago</b> que ainda está na loja. Abra o pedido, bipe cada peça com o leitor e conclua — o pedido vira
           &ldquo;Separação&rdquo; e fica registrado quem separou. Em cada pedido dá para marcar <b>quando o pacote deve sair</b> e{" "}
           <b>por qual transportadora</b>, e imprimir a etiqueta que já foi comprada. A espera conta dias úteis (segunda a sexta). A folha
-          impressa sai com o que estiver marcado e com espaço para o resto. Peça que <b>não tem na arara</b> pode ser passada para a{" "}
+          impressa sai com o que estiver marcado e com espaço para o resto. Peça que <b>não tem no estoque</b> pode ser passada para a{" "}
           <b>produção</b> na tela do pedido: ela aparece no cartão &ldquo;Para produção&rdquo; e o pedido espera por ela.
         </p>
       )}

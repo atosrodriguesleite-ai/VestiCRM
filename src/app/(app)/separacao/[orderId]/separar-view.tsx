@@ -742,7 +742,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
         {itens.length > 0 && (
           <p className="mt-1 text-xs text-gray-500 flex items-start gap-1.5">
             <Hand className="size-3.5 mt-0.5 shrink-0" />
-            <span>Sem leitor? Toque na peça para marcar todas como conferidas (toque de novo para desmarcar). Tem só parte? Use o − e o + da linha e marque o resto em “não tem na arara” — ali você escolhe se a peça vai para a produção (o pedido espera) ou se o pacote sai sem ela.</span>
+            <span>Sem leitor? Toque na peça para marcar todas como conferidas (toque de novo para desmarcar). Tem só parte? Use o − e o + da linha e marque o resto em “não tem no estoque” — ali você escolhe se a peça vai para a produção (o pedido espera) ou se o pacote sai sem ela.</span>
           </p>
         )}
       </Card>
@@ -835,14 +835,14 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                       <button
                         type="button"
                         onClick={() =>
-                          setFaltaDe({ variantId: i.variantId, // o campo abre com TUDO o que não tem na arara (produção + falta): o botão escolhido diz para onde vai
+                          setFaltaDe({ variantId: i.variantId, // o campo abre com TUDO o que não tem no estoque (produção + falta): o botão escolhido diz para onde vai
                           valor: String(naProducao + i.falta > 0 ? naProducao + i.falta : i.pedida - i.bipada - naMaoDaLinha) })
                         }
                         title="Não tem a peça? Escolha: vai para a produção (o pedido espera) ou o pacote sai sem ela"
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${naProducao > 0 ? "border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}
                       >
                         <Scissors className="size-3" aria-hidden />
-                        {naProducao > 0 ? "mudar produção" : i.falta > 0 ? "mudar falta" : "não tem na arara"}
+                        {naProducao > 0 ? "mudar produção" : i.falta > 0 ? "mudar falta" : "não tem no estoque"}
                       </button>
                     ) : null
                   )}
@@ -856,7 +856,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                       }}
                       className="basis-full flex items-center justify-end gap-1.5 flex-wrap rounded-xl bg-gray-50 px-3 py-2"
                     >
-                      <span className="text-xs text-gray-600 mr-auto">Quantas não tem na arara?</span>
+                      <span className="text-xs text-gray-600 mr-auto">Quantas não tem no estoque?</span>
                       <input
                         autoFocus
                         type="number"
@@ -865,7 +865,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                         value={faltaDe.valor}
                         onChange={(e) => setFaltaDe({ variantId: i.variantId, valor: e.target.value })}
                         className="w-16 rounded-lg border border-gray-300 px-2 py-1 text-sm text-right"
-                        aria-label="Quantas não tem na arara"
+                        aria-label="Quantas não tem no estoque"
                       />
                       <button type="button" onClick={() => void salvarProducao()} title="A confecção vai fazer: o pedido espera a peça" className="rounded-lg bg-violet-700 text-white text-xs px-2 py-1">
                         vai para produção
@@ -892,7 +892,7 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
           <span className="text-xs text-gray-500">
             {resumo.soFaltaProducao
               ? `Esperando ${resumo.producao} peça${resumo.producao === 1 ? "" : "s"} da produção. Pode voltar para a fila: o pedido fica guardado em “Para produção”.`
-              : `Faltam ${resumo.faltamBipar} peça${resumo.faltamBipar === 1 ? "" : "s"}. Bipe ou toque na peça para conferir, ou marque “não tem na arara” na linha.`}
+              : `Faltam ${resumo.faltamBipar} peça${resumo.faltamBipar === 1 ? "" : "s"}. Bipe ou toque na peça para conferir, ou marque “não tem no estoque” na linha.`}
           </span>
         )}
         {!pode && !encerradaFora && resumo.faltamBipar - resumo.producao > 0 && (

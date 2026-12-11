@@ -115,8 +115,8 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
         ? new Promise((ok) => setTimeout(() => ok(new Response(JSON.stringify({ ok: true }), { status: 200 })), 60))
         : new Response(JSON.stringify({ ok: true }), { status: 200 });
     render(<SepararView inicial={inicial} meuId="eu" />);
-    fireEvent.click(screen.getAllByRole("button", { name: "não tem na arara" })[0]);
-    fireEvent.change(screen.getByLabelText("Quantas não tem na arara"), { target: { value: "4" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "não tem no estoque" })[0]);
+    fireEvent.change(screen.getByLabelText("Quantas não tem no estoque"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "sai sem ela" }));
     fireEvent.click(linha(/Preto · M/));
     expect(screen.getAllByText(/26 conferidas na mão/).length).toBeGreaterThan(0);
@@ -187,15 +187,15 @@ describe("RN-060: separar sem leitor, com clique na peça", () => {
 });
 
 // RN-116 — a linha da peça
-describe("RN-116: a peça que não tem na arara vai para a produção e o pedido espera", () => {
+describe("RN-116: a peça que não tem no estoque vai para a produção e o pedido espera", () => {
   it("'vai para produção' marca a linha, manda ao servidor e NÃO libera o concluir", async () => {
     responder = (url) =>
       url.endsWith("/producao")
         ? new Response(JSON.stringify({ ok: true, item: { producao: 4 } }), { status: 200 })
         : new Response(JSON.stringify({ ok: true }), { status: 200 });
     render(<SepararView inicial={inicial} meuId="eu" />);
-    fireEvent.click(screen.getAllByRole("button", { name: "não tem na arara" })[0]);
-    fireEvent.change(screen.getByLabelText("Quantas não tem na arara"), { target: { value: "4" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "não tem no estoque" })[0]);
+    fireEvent.change(screen.getByLabelText("Quantas não tem no estoque"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "vai para produção" }));
     expect(screen.getAllByText(/· 4 na produção/).length).toBeGreaterThan(0);
     await waitFor(() => expect(chamadas.length).toBe(1));
@@ -241,7 +241,7 @@ describe("RN-116: a peça que não tem na arara vai para a produção e o pedido
         ? new Response(JSON.stringify({ error: "Este pedido não está mais na fila.", motivo: null }), { status: 409 })
         : new Response(JSON.stringify({ ...inicial }), { status: 200 });
     render(<SepararView inicial={inicial} meuId="eu" />);
-    fireEvent.click(screen.getAllByRole("button", { name: "não tem na arara" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "não tem no estoque" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "vai para produção" }));
     expect(screen.getAllByText(/· 30 na produção/).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.getByText(/não está mais na fila/)).toBeTruthy());

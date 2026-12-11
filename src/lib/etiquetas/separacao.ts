@@ -517,7 +517,7 @@ export async function registrarProducao(
             ficou === 0
               ? `${user.name} tirou da produção: ${nome} (eram ${eraNaProducao})`
               : eraNaProducao === 0
-                ? `${user.name} passou para a PRODUÇÃO: ${ficou}× ${nome} — não tinha na arara; o pedido espera a peça`
+                ? `${user.name} passou para a PRODUÇÃO: ${ficou}× ${nome} — não tinha no estoque; o pedido espera a peça`
                 : `${user.name} mudou o que está na produção: ${ficou}× ${nome} (eram ${eraNaProducao})`,
           userId: user.id,
         },
