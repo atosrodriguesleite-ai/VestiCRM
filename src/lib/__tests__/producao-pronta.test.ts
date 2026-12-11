@@ -28,7 +28,10 @@ import {
   corETamanho,
   montarProducaoDaTv,
   paginaDaTv,
-  pecasNovas,
+  chavesDeChegada,
+  chegadasNaProducao,
+  dicasParaGanharTempo,
+  nomeCurto,
   tempoNaLista,
   type PedidoNaTv,
 } from "../etiquetas/producao-tv-regra";
@@ -154,6 +157,7 @@ describe("a TV da produção", () => {
   const pedido = (id: string, x: Partial<PedidoNaTv>, pecas: { v: string; q: number; pronta?: number; detalhe?: string; desde?: string }[]): PedidoNaTv => ({
     id,
     numero: `#${id}`,
+    cliente: `Cliente ${id}`,
     pagoEm: "2026-12-10T12:00:00.000Z",
     previsaoEnvio: null,
     ...x,
@@ -170,19 +174,19 @@ describe("a TV da produção", () => {
     expect(pecas).toHaveLength(1);
     expect(pecas[0]).toMatchObject({ quantidade: 6, modelo: "Regata", cor: "Preto", tamanho: "M" });
     expect(pecas[0].pedidos).toEqual([
-      { numero: "#1", quantidade: 4 },
-      { numero: "#3", quantidade: 2 },
+      { numero: "#1", cliente: "Cliente 1", quantidade: 4 },
+      { numero: "#3", cliente: "Cliente 3", quantidade: 2 },
     ]);
     expect(placar).toMatchObject({ pecas: 6, modelos: 1, pedidos: 2, prontas: 4 });
   });
 
-  it("o que tem pressa vem primeiro: envio atrasado, envio hoje, depois o pago há mais tempo", () => {
+  it("o que tem pressa vem primeiro (cada peça de uma cor): envio atrasado, envio hoje, depois o pago há mais tempo", () => {
     const { pecas, placar } = montarProducaoDaTv(
       [
-        pedido("novo", {}, [{ v: "a", q: 1 }]),
-        pedido("velho", { pagoEm: "2026-12-07T15:00:00.000Z" }, [{ v: "b", q: 2 }]), // 3 dias úteis
-        pedido("hoje", { previsaoEnvio: "2026-12-10" }, [{ v: "c", q: 1 }]),
-        pedido("atrasado", { previsaoEnvio: "2026-12-09" }, [{ v: "d", q: 5 }]),
+        pedido("novo", {}, [{ v: "a", q: 1, detalhe: "Azul · M" }]),
+        pedido("velho", { pagoEm: "2026-12-07T15:00:00.000Z" }, [{ v: "b", q: 2, detalhe: "Branco · M" }]), // 3 dias úteis
+        pedido("hoje", { previsaoEnvio: "2026-12-10" }, [{ v: "c", q: 1, detalhe: "Café · M" }]),
+        pedido("atrasado", { previsaoEnvio: "2026-12-09" }, [{ v: "d", q: 5, detalhe: "Dourado · M" }]),
       ],
       AGORA
     );
@@ -217,9 +221,87 @@ describe("a TV da produção", () => {
     expect(paginaDaTv(itens, 0, 0).fatia).toEqual([1]);
   });
 
-  it("peça nova: só a que apareceu depois da primeira leitura", () => {
-    expect(pecasNovas(null, ["a", "b"])).toEqual([]);
-    expect(pecasNovas(["a"], ["a", "b"])).toEqual(["b"]);
+  // a fila do print do dono: 3 Regata Quadrada (2 Azul Marinho, 1 Off-white), Regata Alça Azul Marinho, Nadador Preto
+  const fila = (): PedidoNaTv[] => {
+    const p = (id: string, pecas: { v: string; rotulo: string; detalhe: string; q?: number }[], x: Partial<PedidoNaTv> = {}): PedidoNaTv => ({
+      id,
+      numero: `#${id}`,
+      cliente: `Cliente ${id}`,
+      pagoEm: "2026-12-10T12:00:00.000Z",
+      previsaoEnvio: null,
+      ...x,
+      producao: { pecas: pecas.map((k) => ({ variantId: k.v, rotulo: k.rotulo, detalhe: k.detalhe, quantidade: k.q ?? 1, pronta: 0, desde: null })) },
+    });
+    return [
+      p("0493", [
+        { v: "nad-pre-g", rotulo: "Regata Nadador", detalhe: "Preto · G" },
+        { v: "alc-mar-g", rotulo: "Regata Alça", detalhe: "Azul Marinho · G" },
+      ]),
+      p("0490", [
+        { v: "qua-off-p", rotulo: "Regata Quadrada", detalhe: "Off-white · P" },
+        { v: "qua-mar-m", rotulo: "Regata Quadrada", detalhe: "Azul Marinho · M" },
+        { v: "qua-mar-p", rotulo: "Regata Quadrada", detalhe: "azul marinho · P" },
+      ]),
+    ];
+  };
+
+  it("a fila sai na ordem de costurar: mesma COR junta, dentro dela o mesmo MODELO, tamanhos na ordem da arara", () => {
+    const { pecas } = montarProducaoDaTv(fila(), AGORA);
+    // Azul Marinho (Alça, depois as duas Quadradas P e M), Off-white, Preto — caixa e acento não separam a cor
+    expect(pecas.map((p) => p.chave)).toEqual(["alc-mar-g", "qua-mar-p", "qua-mar-m", "qua-off-p", "nad-pre-g"]);
+  });
+
+  it("a pressa puxa o BLOCO da cor para cima, sem desmanchar o bloco", () => {
+    const pedidos = fila();
+    pedidos[0] = { ...pedidos[0], previsaoEnvio: "2026-12-09" }; // o pedido do Nadador Preto e da Alça Azul Marinho está atrasado
+    const { pecas } = montarProducaoDaTv(pedidos, AGORA);
+    // os dois blocos com peça atrasada vão na frente (empate: ordem alfabética da cor); o Azul Marinho segue inteiro, com a atrasada primeiro
+    expect(pecas.map((p) => p.chave)).toEqual(["alc-mar-g", "qua-mar-p", "qua-mar-m", "nad-pre-g", "qua-off-p"]);
+  });
+
+  it("para ganhar tempo: cor E modelo é a melhor, depois a mesma cor, depois o mesmo modelo — e nada repetido", () => {
+    const dicas = dicasParaGanharTempo(montarProducaoDaTv(fila(), AGORA).pecas);
+    // (o nome mostrado é o da primeira linha do grupo: aqui a cor veio escrita em minúsculas numa delas)
+    expect(dicas.map((d) => [d.tipo, d.titulo.replace("azul marinho", "Azul Marinho")])).toEqual([
+      ["cor-e-modelo", "2 peças de Regata Quadrada em Azul Marinho"],
+      ["cor", "3 peças em Azul Marinho"],
+      ["modelo", "3 × Regata Quadrada na fila"],
+    ]);
+    expect(dicas[0].texto).toMatch(/Mesmo molde e mesma linha/);
+    expect(dicas[1].texto).toMatch(/Mesma linha na máquina/);
+    expect(dicas[2].texto).toMatch(/Mesmo molde/);
+    // a dica conta PEÇAS (a quantidade), e a cor que só tem um modelo não repete o que "cor e modelo" já disse
+    const so = montarProducaoDaTv(
+      [pedido("1", {}, [{ v: "a", q: 4, detalhe: "Preto · P" }, { v: "b", q: 6, detalhe: "Preto · M" }])],
+      AGORA
+    ).pecas;
+    expect(dicasParaGanharTempo(so).map((d) => [d.tipo, d.titulo])).toEqual([["cor-e-modelo", "10 peças de Regata em Preto"]]);
+    // uma linha só não junta nada; e o teto corta
+    expect(dicasParaGanharTempo(so.slice(0, 1))).toEqual([]);
+    expect(dicasParaGanharTempo(montarProducaoDaTv(fila(), AGORA).pecas, 1)).toHaveLength(1);
+  });
+
+  it("chegou pedido: só o que apareceu depois da primeira leitura, por pedido e com o nome da cliente", () => {
+    const antes = montarProducaoDaTv(fila().slice(0, 1), AGORA).pecas;
+    const depois = montarProducaoDaTv(fila(), AGORA).pecas;
+    expect(chegadasNaProducao(null, depois)).toEqual([]);
+    expect(chegadasNaProducao(chavesDeChegada(antes), antes)).toEqual([]);
+    const chegou = chegadasNaProducao(chavesDeChegada(antes), depois);
+    expect(chegou).toHaveLength(1);
+    expect(chegou[0]).toMatchObject({ numero: "#0490", cliente: "Cliente 0490", pecas: 3 });
+    expect(chegou[0].linhas.map((l) => l.texto)).toContain("1× Regata Quadrada · Off-white · P");
+    // a peça que JÁ estava na lista e ganhou outro pedido também é chegada (daquele pedido)
+    const mais = montarProducaoDaTv([...fila(), { ...fila()[0], id: "x", numero: "#0500", cliente: "Maria" }], AGORA).pecas;
+    expect(chegadasNaProducao(chavesDeChegada(depois), mais).map((c) => [c.numero, c.pecas])).toEqual([["#0500", 2]]);
+  });
+
+  it("o nome da cliente cabe na linha: duas palavras, sem estourar", () => {
+    expect(nomeCurto("Maria  Aparecida da Silva")).toBe("Maria Aparecida");
+    expect(nomeCurto("Ana")).toBe("Ana");
+    // preposição não conta como palavra, e o nome nunca termina numa
+    expect(nomeCurto("Atacadão da Moda Feminina")).toBe("Atacadão da Moda");
+    expect(nomeCurto("Maria da")).toBe("Maria");
+    expect(nomeCurto("Confecçõesdonomemuitocomprido Internacional")).toHaveLength(24);
   });
 
   it("há quanto tempo está na lista, e o aviso da falha", () => {

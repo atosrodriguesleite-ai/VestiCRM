@@ -12,7 +12,9 @@ export const dynamic = "force-dynamic";
  * A PRODUÇÃO NA TV (RN-117): a porta LEVE que a tela da parede pede a cada
  * 20 s — só as peças que falta fazer e o placar. Mesma porteira da
  * Separação (módulo ligado, com login) e o recorte de quem vê (RN-007).
- * Não leva nome de cliente: na parede só vai o número do pedido.
+ * Leva o NOME DA CLIENTE de cada pedido (pedido do dono, 11/12/2026: "para
+ * facilitar a comunicação") — a primeira versão levava só o número. É tela
+ * interna, com login e o recorte de pedidos de quem entrou.
  */
 export async function GET() {
   try {

@@ -610,7 +610,7 @@ export async function producaoParaATv(user: SessionUser) {
     select: {
       itens: true,
       order: {
-        select: { id: true, number: true, paidAt: true, previsaoEnvioEm: true, items: { select: { quantity: true, variantId: true } } },
+        select: { id: true, number: true, paidAt: true, previsaoEnvioEm: true, customer: { select: { name: true } }, items: { select: { quantity: true, variantId: true } } },
       },
     },
     orderBy: { iniciadaEm: "asc" },
@@ -622,6 +622,7 @@ export async function producaoParaATv(user: SessionUser) {
     .map((l) => ({
       id: l.order.id,
       numero: orderNumber(l.order.number),
+      cliente: l.order.customer.name,
       pagoEm: l.order.paidAt?.toISOString() ?? null,
       previsaoEnvio: diaDaPrevisao(l.order.previsaoEnvioEm),
       producao: producaoDaLinha(l.order.items, l.itens),

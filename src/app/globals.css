@@ -702,108 +702,76 @@ body.teclado-aberto .so-com-teclado {
 }
 
 /* ── MODO TV DA PRODUÇÃO (RN-117): a tela da parede ───────────────────────
-   Escura, de alto contraste e com letra grande: é lida de longe, por quem
-   está costurando. O movimento é pouco e lento (uma TV ligada o dia todo
-   não pode cansar), e some com "reduzir movimento". */
+   Escura, chapada e de letra grande: é lida de longe, por quem está
+   costurando. Redesenho de 11/12/2026 pela referência do dono: fila em
+   linhas, sem degradê nem brilho. O movimento é de quem ENTRA (a linha
+   desliza, o aviso de pedido novo cai e a moldura acende por 10 s) — parado
+   o resto, porque TV ligada o dia todo não pode cansar. Tudo some com
+   "reduzir movimento". */
 .ptv-raiz {
-  --ptv-fundo: #070b14;
-  --ptv-painel: #0e1524;
-  --ptv-borda: #1f2b45;
-  --ptv-texto: #eaf1ff;
-  --ptv-suave: #8fa3c8;
-  --ptv-luz: #7c9cff;
-  --ptv-luz2: #b07cff;
-  --ptv-alerta: #ff5d6c;
+  --ptv-fundo: #0b0c10;
+  --ptv-painel: #14161c;
+  --ptv-borda: #252832;
+  --ptv-texto: #f4f5f7;
+  --ptv-suave: #9096a3;
+  --ptv-apagado: #3a3e4a;
+  --ptv-acento: #ff7a1a;
+  --ptv-alerta: #ff4d5e;
   --ptv-atencao: #ffb020;
-  --ptv-ok: #3ee08f;
+  --ptv-ok: #34d399;
   color: var(--ptv-texto);
-  background:
-    radial-gradient(ellipse 80% 55% at 12% -10%, rgba(124, 156, 255, 0.22), transparent 60%),
-    radial-gradient(ellipse 70% 50% at 100% 0%, rgba(176, 124, 255, 0.16), transparent 60%),
-    var(--ptv-fundo);
+  background: var(--ptv-fundo);
   font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
 }
-.ptv-grade {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgba(124, 156, 255, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(124, 156, 255, 0.07) 1px, transparent 1px);
-  background-size: 56px 56px;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 78%);
-  mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 78%);
-  animation: ptv-grade 40s linear infinite;
-}
-@keyframes ptv-grade {
-  to {
-    background-position: 56px 56px;
-  }
-}
 .ptv-painel {
-  background: linear-gradient(180deg, rgba(20, 30, 52, 0.92), rgba(12, 18, 32, 0.92));
+  background: var(--ptv-painel);
   border: 1px solid var(--ptv-borda);
-  border-radius: 1.1rem;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.9);
+  border-radius: 0.9rem;
 }
-.ptv-cartao {
+.ptv-linha {
   position: relative;
   overflow: hidden;
-  animation: ptv-entrar 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  background: var(--ptv-painel);
+  border: 1px solid var(--ptv-borda);
+  border-radius: 0.9rem;
+  animation: ptv-entrar 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
-.ptv-cartao::before {
+/* a tarja da esquerda é a COR da peça: linhas seguidas da mesma cor formam um bloco que se vê de longe */
+.ptv-linha::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: 0.45rem;
-  background: var(--ptv-tom, linear-gradient(180deg, var(--ptv-luz), var(--ptv-luz2)));
+  width: 0.5rem;
+  background: var(--ptv-cor, #5b606c);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.14);
 }
-.ptv-cartao[data-tom="alerta"] {
-  --ptv-tom: var(--ptv-alerta);
-  border-color: rgba(255, 93, 108, 0.55);
-  box-shadow: 0 0 0 1px rgba(255, 93, 108, 0.18), 0 0 38px -12px rgba(255, 93, 108, 0.7);
+.ptv-linha[data-tom="alerta"] {
+  border-color: rgba(255, 77, 94, 0.6);
+  background: #1b1418;
 }
-.ptv-cartao[data-tom="atencao"] {
-  --ptv-tom: var(--ptv-atencao);
-  border-color: rgba(255, 176, 32, 0.45);
+.ptv-linha[data-tom="atencao"] {
+  border-color: rgba(255, 176, 32, 0.4);
 }
-.ptv-cartao[data-novo="1"] {
-  animation: ptv-entrar 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both, ptv-novo 1.8s ease-in-out 0.55s 6;
+.ptv-linha[data-novo="1"] {
+  animation: ptv-entrar 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both, ptv-novo 1.6s ease-in-out 0.5s 6;
 }
 @keyframes ptv-entrar {
   from {
     opacity: 0;
-    transform: translateY(18px) scale(0.985);
+    transform: translateX(-28px);
   }
 }
 @keyframes ptv-novo {
   50% {
-    box-shadow: 0 0 0 2px rgba(124, 156, 255, 0.9), 0 0 60px -6px rgba(124, 156, 255, 0.95);
+    border-color: var(--ptv-acento);
+    background: #241a12;
   }
-}
-.ptv-numero {
-  font-variant-numeric: tabular-nums;
-  font-weight: 800;
-  line-height: 0.9;
-  letter-spacing: -0.04em;
-  background: linear-gradient(180deg, #ffffff 10%, #a9bfff 95%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 0 22px rgba(124, 156, 255, 0.45));
-}
-.ptv-cartao[data-tom="alerta"] .ptv-numero {
-  background: linear-gradient(180deg, #ffffff 10%, #ff9aa4 95%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 22px rgba(255, 93, 108, 0.5));
 }
 .ptv-tamanho {
   display: grid;
   place-items: center;
-  border-radius: 1rem;
-  border: 1px solid rgba(124, 156, 255, 0.55);
-  background: linear-gradient(160deg, rgba(124, 156, 255, 0.22), rgba(176, 124, 255, 0.1));
+  border-radius: 0.7rem;
+  background: #262a35;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: #fff;
@@ -811,10 +779,11 @@ body.teclado-aberto .so-com-teclado {
 .ptv-selo {
   display: inline-flex;
   align-items: center;
-  border-radius: 9999px;
+  border-radius: 0.4rem;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  padding: 0.2em 0.75em;
+  letter-spacing: 0.05em;
+  padding: 0.22em 0.6em;
+  white-space: nowrap;
 }
 .ptv-selo[data-tom="alerta"] {
   background: var(--ptv-alerta);
@@ -824,11 +793,98 @@ body.teclado-aberto .so-com-teclado {
 .ptv-selo[data-tom="atencao"] {
   background: rgba(255, 176, 32, 0.16);
   color: var(--ptv-atencao);
-  border: 1px solid rgba(255, 176, 32, 0.5);
 }
 .ptv-selo[data-tom="novo"] {
-  background: var(--ptv-luz);
-  color: #060a16;
+  background: var(--ptv-acento);
+  color: #1a0d02;
+}
+.ptv-dica {
+  background: #1b1e26;
+  border-radius: 0.7rem;
+  padding: 0.75em 0.85em;
+  border-left: 3px solid var(--ptv-borda);
+  animation: ptv-entrar 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ptv-dica[data-tipo="cor-e-modelo"] {
+  border-left-color: var(--ptv-acento);
+}
+/* CHEGOU PEDIDO: o aviso cai do topo, fica, e sobe de volta; a moldura da tela troca de cor enquanto isso */
+.ptv-alerta {
+  position: absolute;
+  z-index: 3;
+  top: 2.2vh;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 1.1vw;
+  max-width: min(92vw, 70rem);
+  padding: 1.6vh 2vw;
+  border-radius: 1rem;
+  background: var(--ptv-acento);
+  color: #160a01;
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.85);
+  animation: ptv-cair 10s cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+@keyframes ptv-cair {
+  0% {
+    transform: translate(-50%, -160%);
+  }
+  5%,
+  94% {
+    transform: translate(-50%, 0);
+  }
+  100% {
+    transform: translate(-50%, -160%);
+  }
+}
+.ptv-sino {
+  transform-origin: 50% 10%;
+  animation: ptv-sino 0.9s ease-in-out 0.4s 4;
+}
+@keyframes ptv-sino {
+  20% {
+    transform: rotate(16deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+  80% {
+    transform: rotate(8deg);
+  }
+}
+.ptv-moldura {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border: 0.9vmin solid var(--ptv-acento);
+  animation: ptv-moldura 10s linear both;
+}
+@keyframes ptv-moldura {
+  0% {
+    opacity: 0;
+    border-color: var(--ptv-acento);
+  }
+  4% {
+    opacity: 1;
+  }
+  20% {
+    border-color: #ffd23f;
+  }
+  40% {
+    border-color: var(--ptv-acento);
+  }
+  60% {
+    border-color: #ffd23f;
+  }
+  80% {
+    border-color: var(--ptv-acento);
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    border-color: #ffd23f;
+  }
 }
 @keyframes ptv-pisca {
   50% {
@@ -855,24 +911,33 @@ body.teclado-aberto .so-com-teclado {
   height: 2.4rem;
   min-width: 2.4rem;
   padding: 0 0.7rem;
-  border-radius: 9999px;
+  border-radius: 0.6rem;
   border: 1px solid var(--ptv-borda);
-  background: rgba(14, 21, 36, 0.8);
+  background: var(--ptv-painel);
   color: var(--ptv-suave);
   font-size: 0.8rem;
-  transition: opacity 0.4s, background 0.2s;
+  transition: background 0.2s;
 }
 .ptv-botao:hover {
-  background: #17223a;
+  background: #1f222b;
   color: var(--ptv-texto);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ptv-grade,
-  .ptv-cartao,
-  .ptv-cartao[data-novo="1"],
+  .ptv-linha,
+  .ptv-linha[data-novo="1"],
+  .ptv-dica,
   .ptv-selo[data-tom="alerta"],
+  .ptv-sino,
   .ptv-vivo,
   .ptv-barra {
+    animation: none;
+  }
+  /* o aviso e a moldura continuam aparecendo — só não se mexem */
+  .ptv-alerta {
+    animation: none;
+    transform: translate(-50%, 0);
+  }
+  .ptv-moldura {
     animation: none;
   }
 }

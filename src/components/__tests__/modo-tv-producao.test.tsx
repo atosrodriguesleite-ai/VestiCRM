@@ -21,7 +21,7 @@ const peca = (chave: string, x: object = {}) => ({
   cor: "Azul Marinho",
   tamanho: "P",
   quantidade: 3,
-  pedidos: [{ numero: "#0490", quantidade: 3 }],
+  pedidos: [{ numero: "#0490", cliente: "Maria Aparecida da Silva", quantidade: 3 }],
   dias: 3,
   nivel: "alerta",
   sai: null,
@@ -51,7 +51,7 @@ afterEach(() => {
 const assentar = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 describe("o Modo TV da produção", () => {
-  it("mostra a peça, a quantidade, o tamanho, o pedido e a pressa — sem nome de cliente", async () => {
+  it("mostra a peça, a quantidade, o tamanho, o pedido COM o nome da cliente e a pressa — e nenhum travessão", async () => {
     buscar.mockResolvedValue(resposta([peca("v1")]));
     render(<ModoTvDaProducao aoFechar={() => {}} />);
     await assentar();
@@ -59,20 +59,49 @@ describe("o Modo TV da produção", () => {
     expect(screen.getByText("Regata Quadrada")).toBeTruthy();
     expect(screen.getByText("Azul Marinho")).toBeTruthy();
     expect(screen.getByLabelText("tamanho P")).toBeTruthy();
-    expect(screen.getByText("#0490")).toBeTruthy();
+    expect(screen.getByText(/#0490/)).toBeTruthy();
+    expect(screen.getByText("Maria Aparecida")).toBeTruthy();
+    expect(screen.getByLabelText("3 peças")).toBeTruthy();
+    // pedido do dono: sem travessão entre as palavras, em lugar nenhum da tela
+    expect(document.body.textContent).not.toMatch(/[—–]/);
     expect(screen.getByText("3 DIAS ESPERANDO")).toBeTruthy();
     expect(screen.getByText(/Entregue na expedição/)).toBeTruthy();
   });
 
-  it("pede de novo sozinha, e a peça que entrou depois acende como NOVO", async () => {
-    buscar.mockResolvedValueOnce(resposta([peca("v1")])).mockResolvedValue(resposta([peca("v1"), peca("v2", { modelo: "Regata Nadador" })]));
+  it("pede de novo sozinha; quando CHEGA pedido cai o alerta com a moldura acesa, a linha acende como NOVO, e o alerta some sozinho", async () => {
+    const nova = peca("v2", { modelo: "Regata Nadador", cor: "Preto", tamanho: "G", pedidos: [{ numero: "#0493", cliente: "Loja Bela", quantidade: 2 }] });
+    buscar.mockResolvedValueOnce(resposta([peca("v1")])).mockResolvedValue(resposta([peca("v1"), nova]));
     render(<ModoTvDaProducao aoFechar={() => {}} />);
     await assentar();
+    // a primeira leitura não é chegada: a TV acabou de ligar
     expect(screen.queryByText("NOVO")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(buscar).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Regata Nadador")).toBeTruthy();
     expect(screen.getAllByText("NOVO")).toHaveLength(1);
+    const alerta = screen.getByRole("status");
+    expect(alerta.textContent).toMatch(/Chegou pedido na produção/);
+    expect(alerta.textContent).toMatch(/#0493 · Loja Bela · 2 peças: Regata Nadador · Preto · G/);
+    expect(document.querySelector(".ptv-moldura")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/[—–]/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector(".ptv-moldura")).toBeNull();
+    // a linha segue marcada como NOVO por mais um tempo
+    expect(screen.getAllByText("NOVO")).toHaveLength(1);
+  });
+
+  it("o painel 'Para ganhar tempo' diz o que dá para costurar em sequência", async () => {
+    buscar.mockResolvedValue(
+      resposta([peca("v1"), peca("v2", { tamanho: "M" }), peca("v3", { modelo: "Regata Alça", tamanho: "G" })])
+    );
+    render(<ModoTvDaProducao aoFechar={() => {}} />);
+    await assentar();
+    expect(screen.getByText("Para ganhar tempo")).toBeTruthy();
+    expect(screen.getByText("6 peças de Regata Quadrada em Azul Marinho")).toBeTruthy();
+    expect(screen.getByText("9 peças em Azul Marinho")).toBeTruthy();
+    expect(screen.getByText("melhor sequência")).toBeTruthy();
   });
 
   it("se o pedido falha, mantém a última lista e diz o que foi", async () => {

@@ -4706,18 +4706,38 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   cheia escura, de letra grande, com o placar (peças para fazer, pedidos
   esperando, com pressa, prontas na conferência), um cartão por peça —
   **quantidade** enorme, modelo, cor com a bolinha (as cores da loja,
-  `makeSwatch`), **tamanho em destaque** e os **números dos pedidos** —, na
-  ordem da pressa pela régua da expedição (RN-115: envio atrasado, envio
-  hoje, depois o pago há mais dias úteis; o selo vermelho pisca), a peça que
-  acabou de entrar acende como **NOVO** por 2 minutos, a lista que não cabe
+  `makeSwatch`), **tamanho em destaque** e os **pedidos** —, com o selo de
+  pressa pela régua da expedição (RN-115: envio atrasado, envio hoje, depois
+  o pago há mais dias úteis; o selo vermelho pisca), a peça que acabou de
+  entrar acende como **NOVO** por 2 minutos, a lista que não cabe
   vira **páginas que se revezam** a cada 12 s (quantos cartões cabem é
   medido na tela de verdade), relógio, e o recado "terminou? entregue na
   expedição". **Pede de novo a cada 20 s, só com a aba visível**, mantém a
   última lista quando um pedido falha e DIZ o que foi (a régua da RN-088 e
   da RN-104), e pede ao aparelho para não apagar o visor (onde o navegador
   deixa). A porta da TV é leve (só as separações com a palavra "producao" no
-  rascunho, dos pedidos na loja) e **não leva nome de cliente**: na parede
-  vai só o número do pedido. **Limites ditos**: a TV precisa de **login no
+  rascunho, dos pedidos na loja). **Redesenho da TV no mesmo dia** (o dono,
+  com uma referência dele: *"achei muita cara de designer de IA; queria algo
+  mais vivo"*), que troca quatro coisas da primeira versão: (a) **o visual é
+  uma FILA NUMERADA em linhas**, chapada, sem degradê nem brilho — posição,
+  quantas fazer, modelo, cor, pedido e o tamanho grande na ponta; a tarja da
+  esquerda é a cor da peça; **nenhum texto da TV leva travessão**;
+  (b) **a ordem da fila é a de COSTURAR** (`ordenarParaACostura`): mesma cor
+  junta (a linha na máquina não troca), dentro da cor o mesmo modelo junto
+  (o molde não troca), tamanhos na ordem da arara — **a pressa da RN-115
+  puxa o BLOCO da cor para cima**, sem desmanchá-lo (antes a ordem era só a
+  pressa, peça a peça); (c) o painel **"Para ganhar tempo"**
+  (`dicasParaGanharTempo`, conta pura, sem IA), pela régua que o dono
+  desenhou: mesma cor E modelo é a melhor sequência, depois a mesma cor,
+  depois o mesmo modelo — só o que junta duas linhas ou mais, contando
+  PEÇAS, e a dica que só repete outra melhor não aparece; (d) **cada pedido
+  vai com o NOME DA CLIENTE** (`nomeCurto`: duas palavras) — a primeira
+  versão levava só o número de propósito, e o dono pediu o nome "para
+  facilitar a comunicação"; é tela interna, com login; e (e) **quando CHEGA
+  pedido** (`chegadasNaProducao`: o par peça × pedido que apareceu desde a
+  última leitura; a primeira leitura não é chegada) **um aviso cai do topo
+  com o pedido, a cliente e as peças, e a moldura da tela troca de cor por
+  10 s** (`MS_DO_ALERTA`); a linha segue marcada NOVO por 2 minutos. **Limites ditos**: a TV precisa de **login no
   aparelho** (a porteira é a da Separação; não é link público) e a sessão
   tem teto de 30 dias (RN-064) — uma vez por mês alguém entra de novo, e a
   tela diz quando venceu; quem entra como vendedora vê só os pedidos dela
@@ -4727,7 +4747,12 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   (que também a tira de lá); a entrega em parte de uma mesma linha não tem
   número próprio (ou marca a linha, ou confere no pedido as que chegaram); a
   TV cobre a pílula de versão nova (RN-113) — ela só pega versão nova quando
-  alguém recarrega; e o desenho foi conferido no navegador em tamanho de TV
+  alguém recarrega; o alerta de chegada é só VISUAL (sem som: o navegador
+  barra áudio sem toque, e a TV aberta pelo endereço salvo não teve toque);
+  a TV vê a chegada na leitura seguinte (até 20 s depois); a ordem de
+  costura pode pôr uma peça com pressa DEPOIS de peças sem pressa da cor
+  que subiu com outra mais urgente (o selo vermelho continua dizendo qual
+  tem pressa); e o desenho foi conferido no navegador em tamanho de TV
   e de celular, **não numa TV de verdade**. Guardado em
   `producao-pronta.test.ts` (a regra, as visões, a soma e a TV) e
   `modo-tv-producao.test.tsx` (a TV e o botão "Pronta" em jsdom), e provado

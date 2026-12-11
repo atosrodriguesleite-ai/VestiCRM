@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, Maximize2, Scissors, X } from "lucide-react";
+import { BellRing, CheckCircle2, Maximize2, X, Zap } from "lucide-react";
 import {
   avisoDaFalhaDaProducao,
   avisoDaPeca,
+  chavesDeChegada,
+  chegadasNaProducao,
+  dicasParaGanharTempo,
+  nomeCurto,
   paginaDaTv,
-  pecasNovas,
   tempoNaLista,
+  type Chegada,
   type PecaDaTv,
   type PlacarDaProducao,
 } from "@/lib/etiquetas/producao-tv-regra";
@@ -23,8 +27,14 @@ import { textoDeAtualizado } from "@/lib/bi/hoje-regra";
  *
  * Réguas de tela (as do Modo TV dos Envios, RN-104): pede de novo sozinha, só
  * com a aba visível; se um pedido falhar, mantém o último número bom e DIZ o
- * que foi; a lista que não cabe vira páginas que se revezam; a peça que
- * acabou de entrar acende; e a tela pede ao aparelho para não apagar.
+ * que foi; a lista que não cabe vira páginas que se revezam; e a tela pede
+ * ao aparelho para não apagar.
+ *
+ * Redesenho de 11/12/2026 (pedido do dono, com a referência dele): fila
+ * NUMERADA em linhas, na ordem de costurar (mesma cor junta, depois mesmo
+ * modelo); o painel "Para ganhar tempo"; o nome da cliente ao lado do
+ * pedido; e, quando CHEGA pedido, um aviso cai do topo e a moldura da tela
+ * muda de cor por alguns segundos. Chapado, sem brilho nem degradê.
  */
 
 type Peca = PecaDaTv & { hex: string | null };
@@ -32,16 +42,19 @@ type Dados = { loja: string; agora: string; placar: PlacarDaProducao; pecas: Pec
 
 const INTERVALO_MS = 20_000;
 const MS_POR_PAGINA = 12_000;
-/** por quanto tempo o cartão que acabou de entrar fica marcado como NOVO */
+/** por quanto tempo a linha que acabou de entrar fica marcada como NOVO */
 const MS_DE_NOVO = 120_000;
+/** por quanto tempo o alerta de pedido novo fica na tela, com a moldura acesa */
+export const MS_DO_ALERTA = 10_000;
 
 export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
   const [dados, setDados] = useState<Dados | null>(null);
   const [erro, setErro] = useState("");
   const [desde, setDesde] = useState(Date.now());
   const [novas, setNovas] = useState<Record<string, number>>({});
+  const [alerta, setAlerta] = useState<{ chegadas: Chegada[]; vez: number } | null>(null);
   const [pagina, setPagina] = useState(0);
-  const [cabe, setCabe] = useState({ colunas: 2, linhas: 4 });
+  const [cabe, setCabe] = useState({ colunas: 1, linhas: 6 });
   const raiz = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const vistas = useRef<string[] | null>(null);
@@ -54,15 +67,17 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
         return;
       }
       const d = (await r.json()) as Dados;
-      const chaves = d.pecas.map((p) => p.chave);
-      const chegaram = pecasNovas(vistas.current, chaves);
-      vistas.current = chaves;
+      // CHEGOU PEDIDO: o que apareceu desde a última leitura, por pedido (a
+      // primeira leitura não é chegada — a TV acabou de ligar)
+      const chegadas = chegadasNaProducao(vistas.current, d.pecas);
+      vistas.current = chavesDeChegada(d.pecas);
       const agora = Date.now();
       setNovas((m) => {
         const vivas = Object.fromEntries(Object.entries(m).filter(([, t]) => agora - t < MS_DE_NOVO));
-        for (const k of chegaram) vivas[k] = agora;
+        for (const c of chegadas) for (const l of c.linhas) vivas[l.chave] = agora;
         return vivas;
       });
+      if (chegadas.length > 0) setAlerta({ chegadas, vez: agora });
       setDados(d);
       setErro("");
       setDesde(agora);
@@ -85,6 +100,13 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
       document.removeEventListener("visibilitychange", aoVoltar);
     };
   }, [pedir]);
+
+  // o alerta some sozinho; um pedido que chega no meio de outro reinicia a contagem
+  useEffect(() => {
+    if (!alerta) return;
+    const t = setTimeout(() => setAlerta(null), MS_DO_ALERTA);
+    return () => clearTimeout(t);
+  }, [alerta]);
 
   useEffect(() => {
     const aoTeclar = (e: KeyboardEvent) => {
@@ -122,7 +144,7 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
     };
   }, []);
 
-  // QUANTOS CARTÕES CABEM: medido na área de verdade (a TV, o monitor e o
+  // QUANTAS LINHAS CABEM: medido na área de verdade (a TV, o monitor e o
   // celular têm proporções diferentes); o que não cabe vira outra página
   useEffect(() => {
     const el = area.current;
@@ -130,9 +152,9 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
     const medir = () => {
       const { width, height } = el.getBoundingClientRect();
       if (width === 0 || height === 0) return;
-      const colunas = width >= 1500 ? 3 : width >= 820 ? 2 : 1;
-      const alvo = Math.max(132, Math.min(250, window.innerHeight * 0.19));
-      const linhas = Math.max(1, Math.floor((height + 14) / (alvo + 14)));
+      const colunas = width >= 1900 ? 2 : 1;
+      const alvo = Math.max(66, Math.min(124, window.innerHeight * 0.088));
+      const linhas = Math.max(1, Math.floor((height + 10) / (alvo + 10)));
       setCabe((c) => (c.colunas === colunas && c.linhas === linhas ? c : { colunas, linhas }));
     };
     medir();
@@ -142,10 +164,9 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
   }, [dados === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pecas = dados?.pecas ?? [];
-  const { paginas, pagina: atual, fatia } = useMemo(
-    () => paginaDaTv(pecas, cabe.colunas * cabe.linhas, pagina),
-    [pecas, cabe, pagina]
-  );
+  const dicas = useMemo(() => dicasParaGanharTempo(pecas), [pecas]);
+  const porPagina = cabe.colunas * cabe.linhas;
+  const { paginas, pagina: atual, fatia } = useMemo(() => paginaDaTv(pecas, porPagina, pagina), [pecas, porPagina, pagina]);
   useEffect(() => {
     if (paginas <= 1) return;
     const t = setInterval(() => {
@@ -168,21 +189,42 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
   // o `fixed` vira relativo a ele (a lição do Modo TV dos Envios)
   return createPortal(
     <div ref={raiz} className="ptv-raiz fixed inset-0 z-[70] flex flex-col overflow-hidden" role="dialog" aria-label="Modo TV da produção">
-      <div className="ptv-grade" aria-hidden />
+      {/* ---- CHEGOU PEDIDO: a moldura da tela acende e o aviso cai do topo ---- */}
+      {alerta && (
+        <>
+          <div key={`m${alerta.vez}`} className="ptv-moldura" aria-hidden />
+          <div key={`a${alerta.vez}`} className="ptv-alerta" role="status">
+            <BellRing className="ptv-sino size-[clamp(1.6rem,2.6vw,3.2rem)] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[clamp(1rem,1.7vw,2.1rem)] font-extrabold leading-tight tracking-tight">
+                {alerta.chegadas.length === 1 ? "Chegou pedido na produção" : `Chegaram ${alerta.chegadas.length} pedidos na produção`}
+              </p>
+              {alerta.chegadas.slice(0, 3).map((c) => (
+                <p key={c.numero} className="truncate text-[clamp(0.85rem,1.25vw,1.5rem)] font-semibold">
+                  {c.numero} · {nomeCurto(c.cliente)}
+                  <span className="font-normal opacity-80">
+                    {" "}
+                    · {c.pecas} peça{c.pecas === 1 ? "" : "s"}
+                    {c.linhas.length === 1 ? `: ${c.linhas[0].texto.replace(/^\d+× /, "")}` : ""}
+                  </span>
+                </p>
+              ))}
+              {alerta.chegadas.length > 3 && <p className="text-[clamp(0.75rem,1vw,1.2rem)] opacity-80">e mais {alerta.chegadas.length - 3}</p>}
+            </div>
+          </div>
+        </>
+      )}
 
-      {/* ---- topo: o que é, ao vivo, relógio ------------------------- */}
-      <header className="relative flex items-center gap-4 px-[2.2vw] pt-[1.6vh]">
-        <div className="grid size-[clamp(2.6rem,4.2vw,4.5rem)] shrink-0 place-items-center rounded-2xl border border-[var(--ptv-borda)] bg-[var(--ptv-painel)] text-[var(--ptv-luz)]">
-          <Scissors className="size-1/2" />
-        </div>
-        <div className="min-w-0">
-          <p className="truncate text-[clamp(1.2rem,2.4vw,2.8rem)] font-extrabold leading-tight tracking-tight">
+      {/* ---- topo: o que é, ao vivo, o placar numa linha, relógio --------- */}
+      <header className="flex items-center gap-[1.6vw] px-[2vw] pt-[1.8vh]">
+        <div className="min-w-0 shrink-0">
+          <p className="truncate text-[clamp(1.2rem,2.1vw,2.5rem)] font-extrabold leading-none tracking-tight">
             Produção
-            {dados?.loja ? <span className="font-semibold text-[var(--ptv-suave)]"> · {dados.loja}</span> : null}
+            {dados?.loja ? <span className="font-medium text-[var(--ptv-suave)]"> · {dados.loja}</span> : null}
           </p>
           {/* o leitor de tela anuncia só a FALHA, nunca os segundos do "atualizado há" (régua da RN-088) */}
-          <p className="text-[clamp(0.7rem,1vw,1.1rem)] text-[var(--ptv-suave)]">
-            <span aria-live="polite">{erro ? <span className="font-semibold text-[var(--ptv-atencao)]">⚠ {erro} — mostrando a última lista</span> : null}</span>
+          <p className="mt-[0.5vh] text-[clamp(0.68rem,0.9vw,1.05rem)] text-[var(--ptv-suave)]">
+            <span aria-live="polite">{erro ? <span className="font-semibold text-[var(--ptv-atencao)]">⚠ {erro}. Mostrando a última lista</span> : null}</span>
             {erro ? null : (
               <>
                 <span className="ptv-vivo me-1.5 inline-block size-[0.6em] rounded-full bg-[var(--ptv-ok)] align-middle" />
@@ -191,7 +233,15 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
             )}
           </p>
         </div>
-        <div className="ms-auto flex items-center gap-3">
+
+        <div className="ms-auto hidden items-stretch gap-[0.8vw] md:flex">
+          <Numero rotulo="para fazer" valor={placar?.pecas} />
+          <Numero rotulo="pedidos" valor={placar?.pedidos} />
+          <Numero rotulo="com pressa" valor={placar?.urgentes} cor="var(--ptv-alerta)" apagado={!placar?.urgentes} />
+          <Numero rotulo="prontas" valor={placar?.prontas} cor="var(--ptv-ok)" apagado={!placar?.prontas} />
+        </div>
+
+        <div className="ms-auto flex items-center gap-3 md:ms-0">
           <Relogio />
           <div className="flex items-center gap-1.5">
             <button onClick={telaCheia} className="ptv-botao" title="Tela cheia" aria-label="Tela cheia">
@@ -204,48 +254,75 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
         </div>
       </header>
 
-      {/* ---- placar ---------------------------------------------------- */}
-      <div className="relative grid grid-cols-2 gap-[1vw] px-[2.2vw] pt-[1.6vh] lg:grid-cols-4">
-        <Numero rotulo="Peças para fazer" valor={placar?.pecas} destaque />
-        <Numero rotulo="Pedidos esperando" valor={placar?.pedidos} />
-        <Numero rotulo="Com pressa" valor={placar?.urgentes} cor="var(--ptv-alerta)" apagado={!placar?.urgentes} dica="envio para hoje, atrasado ou 3+ dias" />
-        <Numero rotulo="Prontas · na conferência" valor={placar?.prontas} cor="var(--ptv-ok)" apagado={!placar?.prontas} />
+      {/* no celular o placar não cabe no topo: vai numa linha própria */}
+      <div className="grid grid-cols-4 gap-2 px-[2vw] pt-[1.4vh] md:hidden">
+        <Numero rotulo="para fazer" valor={placar?.pecas} />
+        <Numero rotulo="pedidos" valor={placar?.pedidos} />
+        <Numero rotulo="com pressa" valor={placar?.urgentes} cor="var(--ptv-alerta)" apagado={!placar?.urgentes} />
+        <Numero rotulo="prontas" valor={placar?.prontas} cor="var(--ptv-ok)" apagado={!placar?.prontas} />
       </div>
 
-      {/* ---- as peças ---------------------------------------------------- */}
-      <div ref={area} className="relative min-h-0 flex-1 px-[2.2vw] py-[1.6vh]">
-        {!dados ? (
-          <p className="grid h-full place-items-center text-[clamp(1rem,1.6vw,1.8rem)] text-[var(--ptv-suave)]">
-            {erro ? "Não deu para carregar a lista." : "Carregando a lista da produção…"}
-          </p>
-        ) : pecas.length === 0 ? (
-          <div className="grid h-full place-items-center text-center">
-            <div>
-              <CheckCircle2 className="mx-auto size-[clamp(4rem,9vw,10rem)] text-[var(--ptv-ok)]" />
-              <p className="mt-4 text-[clamp(1.6rem,3.6vw,4.2rem)] font-extrabold tracking-tight">Tudo em dia</p>
-              <p className="mt-1 text-[clamp(0.9rem,1.5vw,1.7rem)] text-[var(--ptv-suave)]">
-                Nenhuma peça para produzir agora. Quando a expedição passar uma, ela aparece aqui sozinha.
-              </p>
+      {/* ---- a fila (na ordem de costurar) e o painel "Para ganhar tempo" ---- */}
+      <div className="flex min-h-0 flex-1 gap-[1.4vw] px-[2vw] py-[1.8vh]">
+        <div ref={area} className="min-h-0 min-w-0 flex-1">
+          {!dados ? (
+            <p className="grid h-full place-items-center text-[clamp(1rem,1.6vw,1.8rem)] text-[var(--ptv-suave)]">
+              {erro ? "Não deu para carregar a lista." : "Carregando a lista da produção…"}
+            </p>
+          ) : pecas.length === 0 ? (
+            <div className="grid h-full place-items-center text-center">
+              <div>
+                <CheckCircle2 className="mx-auto size-[clamp(4rem,9vw,10rem)] text-[var(--ptv-ok)]" />
+                <p className="mt-4 text-[clamp(1.6rem,3.6vw,4.2rem)] font-extrabold tracking-tight">Tudo em dia</p>
+                <p className="mt-1 text-[clamp(0.9rem,1.5vw,1.7rem)] text-[var(--ptv-suave)]">
+                  Nenhuma peça para produzir agora. Quando a expedição passar uma, ela aparece aqui sozinha.
+                </p>
+              </div>
             </div>
-          </div>
-        ) : (
-          <ul
-            key={atual}
-            className="grid h-full gap-[14px]"
-            style={{ gridTemplateColumns: `repeat(${cabe.colunas}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${cabe.linhas}, minmax(0, 1fr))` }}
-          >
-            {fatia.map((p, i) => (
-              <Cartao key={p.chave} peca={p} novo={p.chave in novas} ordem={i} agora={agoraDaTela} />
-            ))}
-          </ul>
+          ) : (
+            <ol
+              key={atual}
+              className="grid h-full grid-flow-col gap-x-[1.2vw] gap-y-[10px]"
+              style={{ gridTemplateColumns: `repeat(${cabe.colunas}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${cabe.linhas}, minmax(0, 1fr))` }}
+            >
+              {fatia.map((p, i) => (
+                <Linha key={p.chave} peca={p} posicao={atual * porPagina + i + 1} novo={p.chave in novas} ordem={i} agora={agoraDaTela} />
+              ))}
+            </ol>
+          )}
+        </div>
+
+        {pecas.length > 0 && (
+          <aside className="ptv-painel hidden w-[clamp(15rem,23vw,30rem)] shrink-0 flex-col gap-[1.2vh] overflow-hidden p-[1.1vw] lg:flex" aria-label="Para ganhar tempo">
+            <p className="flex items-center gap-[0.5em] text-[clamp(0.95rem,1.35vw,1.6rem)] font-extrabold tracking-tight">
+              <Zap className="size-[1.1em] text-[var(--ptv-acento)]" />
+              Para ganhar tempo
+            </p>
+            {dicas.length === 0 ? (
+              <p className="text-[clamp(0.75rem,0.95vw,1.15rem)] leading-snug text-[var(--ptv-suave)]">
+                Agora cada peça da fila é de uma cor e de um modelo diferentes. Quando houver peças da mesma cor ou do mesmo modelo, a dica aparece aqui.
+              </p>
+            ) : (
+              dicas.map((d, i) => (
+                <div key={`${d.tipo}-${d.titulo}`} className="ptv-dica" data-tipo={d.tipo} style={{ animationDelay: `${i * 90}ms` }}>
+                  {d.tipo === "cor-e-modelo" && <p className="mb-[0.3em] text-[clamp(0.55rem,0.7vw,0.85rem)] font-extrabold uppercase tracking-[0.12em] text-[var(--ptv-acento)]">melhor sequência</p>}
+                  <p className="text-[clamp(0.85rem,1.15vw,1.4rem)] font-bold leading-tight">{d.titulo}</p>
+                  <p className="mt-[0.3em] text-[clamp(0.7rem,0.88vw,1.05rem)] leading-snug text-[var(--ptv-suave)]">{d.texto}</p>
+                </div>
+              ))
+            )}
+            <p className="mt-auto text-[clamp(0.62rem,0.78vw,0.95rem)] leading-snug text-[var(--ptv-suave)]">
+              A fila já está nessa ordem: <b className="text-[var(--ptv-texto)]">mesma cor junta</b>, depois <b className="text-[var(--ptv-texto)]">mesmo modelo</b>. O que tem pressa puxa o bloco para cima.
+            </p>
+          </aside>
         )}
       </div>
 
       {/* ---- rodapé: páginas e o recado para quem costura ---------------- */}
-      <footer className="relative flex items-center gap-4 px-[2.2vw] pb-[1.6vh] text-[clamp(0.7rem,1vw,1.15rem)] text-[var(--ptv-suave)]">
+      <footer className="flex items-center gap-4 px-[2vw] pb-[1.6vh] text-[clamp(0.7rem,0.95vw,1.1rem)] text-[var(--ptv-suave)]">
         <p className="min-w-0 flex-1 truncate">
           {dados?.cortada && <b className="text-[var(--ptv-atencao)]">Lista grande demais: mostrando só os pedidos mais antigos. </b>}
-          Terminou uma peça? <b className="text-[var(--ptv-texto)]">Entregue na expedição</b> — ela marca &ldquo;pronta&rdquo; e a peça sai desta tela.
+          Terminou uma peça? <b className="text-[var(--ptv-texto)]">Entregue na expedição</b>: ela marca &ldquo;pronta&rdquo; e a peça sai desta tela.
         </p>
         {paginas > 1 && (
           <div className="flex shrink-0 items-center gap-3">
@@ -253,7 +330,7 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
               página {atual + 1} de {paginas}
             </span>
             <div className="h-1.5 w-[12vw] overflow-hidden rounded-full bg-[var(--ptv-borda)]">
-              <div key={`${atual}-${paginas}`} className="ptv-barra h-full w-full rounded-full bg-[var(--ptv-luz)]" style={{ animationDuration: `${MS_POR_PAGINA}ms` }} />
+              <div key={`${atual}-${paginas}`} className="ptv-barra h-full w-full rounded-full bg-[var(--ptv-acento)]" style={{ animationDuration: `${MS_POR_PAGINA}ms` }} />
             </div>
           </div>
         )}
@@ -263,105 +340,85 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
   );
 }
 
-function Cartao({ peca: p, novo, ordem, agora }: { peca: Peca; novo: boolean; ordem: number; agora: Date }) {
+/** Uma linha da fila: posição, quantas fazer, o modelo, a cor, para quem é, e o tamanho grande na ponta. */
+function Linha({ peca: p, posicao, novo, ordem, agora }: { peca: Peca; posicao: number; novo: boolean; ordem: number; agora: Date }) {
   const aviso = avisoDaPeca(p);
   const tempo = tempoNaLista(p.desde, agora);
   return (
     <li
-      className="ptv-painel ptv-cartao flex min-h-0 flex-col justify-center gap-[0.9vh] py-[1.1vh] pe-[1.2vw] ps-[1.7vw]"
+      className="ptv-linha flex min-h-0 items-center gap-[1.1vw] pe-[1vw] ps-[1.3vw]"
       data-tom={aviso?.tom ?? "ok"}
       data-novo={novo ? "1" : undefined}
-      style={{ animationDelay: `${Math.min(ordem, 11) * 45}ms` }}
+      style={{ animationDelay: `${Math.min(ordem, 11) * 55}ms`, ["--ptv-cor" as string]: p.hex ?? "#5b606c" }}
     >
-      {/* o MODELO na largura toda do cartão: nome cortado na parede não serve para nada */}
-      <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 truncate text-[clamp(1.05rem,1.75vw,2.1rem)] font-extrabold leading-tight tracking-tight">{p.modelo || "Peça"}</p>
-        {novo && (
-          <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.75vw,0.9rem)]" data-tom="novo">
-            NOVO
-          </span>
-        )}
-      </div>
+      <span className="w-[1.6em] shrink-0 text-center text-[clamp(0.8rem,1.1vw,1.35rem)] font-bold tabular-nums text-[var(--ptv-suave)]">{posicao}</span>
 
-      <div className="flex min-h-0 items-center gap-[1.2vw]">
-        {/* quantas fazer: o número que se lê do outro lado da sala */}
-        <div className="flex shrink-0 items-baseline gap-[0.5vw]">
-          <span className="ptv-numero text-[clamp(2.6rem,5.2vw,6.4rem)]">{p.quantidade}</span>
-          <span className="text-[clamp(0.6rem,0.85vw,1rem)] font-semibold uppercase tracking-[0.14em] text-[var(--ptv-suave)]">
-            {p.quantidade === 1 ? "peça" : "peças"}
-          </span>
+      {/* quantas fazer: o número que se lê do outro lado da sala */}
+      <span className="w-[2.3em] shrink-0 text-right text-[clamp(1.7rem,3.1vw,3.9rem)] font-extrabold leading-none tabular-nums tracking-tight" aria-label={`${p.quantidade} ${p.quantidade === 1 ? "peça" : "peças"}`}>
+        {p.quantidade}
+        <span className="text-[0.5em] font-bold text-[var(--ptv-suave)]">×</span>
+      </span>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-[0.7vw]">
+          <p className="min-w-0 truncate text-[clamp(1.05rem,1.75vw,2.15rem)] font-extrabold leading-tight tracking-tight">{p.modelo || "Peça"}</p>
+          {novo && (
+            <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.72vw,0.88rem)]" data-tom="novo">
+              NOVO
+            </span>
+          )}
+          {/* no celular o selo comia o nome do modelo: lá a pressa é a borda vermelha da linha */}
+          {aviso && (
+            <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.72vw,0.88rem)] max-sm:hidden" data-tom={aviso.tom}>
+              {aviso.texto}
+            </span>
+          )}
         </div>
-
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-[0.8vw] gap-y-1">
-            {p.cor && (
-              <p className="flex min-w-0 items-center gap-[0.5em] text-[clamp(0.95rem,1.5vw,1.8rem)] font-semibold text-[#cfdcff]">
-                <span className="inline-block size-[0.95em] shrink-0 rounded-full border border-white/40" style={{ background: p.hex ?? "#8fa3c8" }} aria-hidden />
-                <span className="truncate">{p.cor}</span>
-              </p>
-            )}
-            {/* o selo de pressa mora aqui embaixo: na linha do nome ele cortava o modelo */}
-            {aviso && (
-              <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.78vw,0.92rem)]" data-tom={aviso.tom}>
-                {aviso.texto}
-              </span>
-            )}
-          </div>
-          <p className="mt-[0.5vh] line-clamp-2 text-[clamp(0.68rem,0.95vw,1.1rem)] text-[var(--ptv-suave)]">
-            {p.pedidos.length === 1 ? "pedido " : "pedidos "}
-            {p.pedidos.slice(0, 4).map((o, k) => (
-              <span key={o.numero} className="font-semibold tabular-nums text-[var(--ptv-texto)]">
-                {k > 0 && <span className="font-normal text-[var(--ptv-suave)]">, </span>}
-                {o.numero}
-                {p.pedidos.length > 1 && <span className="font-normal text-[var(--ptv-suave)]"> ×{o.quantidade}</span>}
+        <p className="mt-[0.25vh] flex items-center gap-[0.45em] truncate text-[clamp(0.72rem,1.02vw,1.25rem)] text-[var(--ptv-suave)]">
+          {p.cor && (
+            <>
+              <span className="inline-block size-[0.85em] shrink-0 rounded-full border border-white/45" style={{ background: p.hex ?? "#5b606c" }} aria-hidden />
+              <b className="shrink-0 font-bold text-[var(--ptv-texto)]">{p.cor}</b>
+              <span aria-hidden>·</span>
+            </>
+          )}
+          <span className="min-w-0 truncate">
+            {p.pedidos.slice(0, 2).map((o, k) => (
+              <span key={o.numero}>
+                {k > 0 && ", "}
+                <span className="tabular-nums">{k === 0 ? "pedido " : ""}{o.numero}</span>{" "}
+                <b className="font-semibold text-[var(--ptv-texto)]">{nomeCurto(o.cliente)}</b>
+                {p.pedidos.length > 1 && ` ×${o.quantidade}`}
               </span>
             ))}
-            {p.pedidos.length > 4 && ` e mais ${p.pedidos.length - 4}`}
-            {tempo && <span className="hidden sm:inline"> · {tempo}</span>}
-          </p>
-        </div>
-
-        {/* o tamanho, grande: é o que mais se erra na costura */}
-        {p.tamanho && (
-          <div
-            className="ptv-tamanho h-[clamp(3rem,5.6vw,6.6rem)] min-w-[clamp(3rem,5.6vw,6.6rem)] shrink-0 px-[0.6vw]"
-            style={{ fontSize: p.tamanho.length > 3 ? "clamp(0.95rem,1.7vw,2rem)" : "clamp(1.5rem,3vw,3.6rem)" }}
-            aria-label={`tamanho ${p.tamanho}`}
-          >
-            {p.tamanho}
-          </div>
-        )}
+            {p.pedidos.length > 2 && ` e mais ${p.pedidos.length - 2}`}
+            {tempo && <span className="hidden sm:inline"> · {tempo.replace("na lista ", "")}</span>}
+          </span>
+        </p>
       </div>
+
+      {/* o tamanho, grande: é o que mais se erra na costura */}
+      {p.tamanho && (
+        <div
+          className="ptv-tamanho h-[76%] max-h-[5.4rem] min-w-[clamp(2.8rem,4.6vw,5.4rem)] shrink-0 px-[0.6vw]"
+          style={{ fontSize: p.tamanho.length > 3 ? "clamp(0.85rem,1.3vw,1.6rem)" : "clamp(1.3rem,2.3vw,2.8rem)" }}
+          aria-label={`tamanho ${p.tamanho}`}
+        >
+          {p.tamanho}
+        </div>
+      )}
     </li>
   );
 }
 
-function Numero({
-  rotulo,
-  valor,
-  cor,
-  apagado,
-  destaque,
-  dica,
-}: {
-  rotulo: string;
-  valor: number | undefined;
-  cor?: string;
-  apagado?: boolean;
-  destaque?: boolean;
-  dica?: string;
-}) {
+function Numero({ rotulo, valor, cor, apagado }: { rotulo: string; valor: number | undefined; cor?: string; apagado?: boolean }) {
   const mostrado = useContagem(valor);
   return (
-    <div className="ptv-painel px-[1.3vw] py-[1.1vh]">
-      <p className="truncate text-[clamp(0.6rem,0.85vw,1rem)] font-semibold uppercase tracking-[0.14em] text-[var(--ptv-suave)]">{rotulo}</p>
-      <p
-        className={`font-extrabold leading-none tabular-nums tracking-tight ${destaque ? "ptv-numero text-[clamp(2.2rem,4.6vw,5.6rem)]" : "text-[clamp(1.8rem,3.6vw,4.4rem)]"}`}
-        style={destaque ? undefined : { color: apagado ? "#3b4a6b" : (cor ?? "var(--ptv-texto)") }}
-      >
+    <div className="ptv-painel flex items-baseline gap-[0.5em] px-[0.9vw] py-[0.8vh] max-md:flex-col max-md:items-start max-md:gap-0 max-md:px-2">
+      <span className="text-[clamp(1.4rem,2.5vw,3.1rem)] font-extrabold leading-none tabular-nums tracking-tight" style={{ color: apagado ? "var(--ptv-apagado)" : (cor ?? "var(--ptv-texto)") }}>
         {mostrado ?? "—"}
-      </p>
-      {dica && <p className="mt-0.5 hidden truncate text-[clamp(0.55rem,0.72vw,0.85rem)] text-[var(--ptv-suave)] lg:block">{dica}</p>}
+      </span>
+      <span className="truncate text-[clamp(0.6rem,0.82vw,1rem)] font-semibold text-[var(--ptv-suave)]">{rotulo}</span>
     </div>
   );
 }
