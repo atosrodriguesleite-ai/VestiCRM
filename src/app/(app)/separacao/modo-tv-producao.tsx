@@ -281,11 +281,6 @@ function Cartao({ peca: p, novo, ordem, agora }: { peca: Peca; novo: boolean; or
             NOVO
           </span>
         )}
-        {aviso && (
-          <span className="ptv-selo shrink-0 text-[clamp(0.6rem,0.85vw,1rem)]" data-tom={aviso.tom}>
-            {aviso.texto}
-          </span>
-        )}
       </div>
 
       <div className="flex min-h-0 items-center gap-[1.2vw]">
@@ -298,12 +293,20 @@ function Cartao({ peca: p, novo, ordem, agora }: { peca: Peca; novo: boolean; or
         </div>
 
         <div className="min-w-0 flex-1">
-          {p.cor && (
-            <p className="flex items-center gap-[0.5em] text-[clamp(0.95rem,1.5vw,1.8rem)] font-semibold text-[#cfdcff]">
-              <span className="inline-block size-[0.95em] shrink-0 rounded-full border border-white/40" style={{ background: p.hex ?? "#8fa3c8" }} aria-hidden />
-              <span className="truncate">{p.cor}</span>
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-x-[0.8vw] gap-y-1">
+            {p.cor && (
+              <p className="flex min-w-0 items-center gap-[0.5em] text-[clamp(0.95rem,1.5vw,1.8rem)] font-semibold text-[#cfdcff]">
+                <span className="inline-block size-[0.95em] shrink-0 rounded-full border border-white/40" style={{ background: p.hex ?? "#8fa3c8" }} aria-hidden />
+                <span className="truncate">{p.cor}</span>
+              </p>
+            )}
+            {/* o selo de pressa mora aqui embaixo: na linha do nome ele cortava o modelo */}
+            {aviso && (
+              <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.78vw,0.92rem)]" data-tom={aviso.tom}>
+                {aviso.texto}
+              </span>
+            )}
+          </div>
           <p className="mt-[0.5vh] line-clamp-2 text-[clamp(0.68rem,0.95vw,1.1rem)] text-[var(--ptv-suave)]">
             {p.pedidos.length === 1 ? "pedido " : "pedidos "}
             {p.pedidos.slice(0, 4).map((o, k) => (
