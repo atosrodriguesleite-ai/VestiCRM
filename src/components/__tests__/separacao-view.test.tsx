@@ -98,6 +98,17 @@ describe("os cartões são o resumo e o filtro", () => {
   });
 });
 
+describe("o teto da lista é DITO", () => {
+  it("separados esperando envio além do teto: a tela avisa em 'Aguardando envio'", () => {
+    render(<SeparacaoView aSeparar={A_SEPARAR} separados={SEPARADOS} cortada={false} aguardandoCortada enviadosCortados agora={AGORA} atalhoDeCompra={false} />);
+    expect(screen.queryByText(/há mais separados esperando envio/)).toBeNull();
+    fireEvent.click(cartao(/Aguardando envio/));
+    expect(screen.getByText(/há mais separados esperando envio do que a tela mostra/)).toBeTruthy();
+    fireEvent.click(cartao(/Enviados/));
+    expect(screen.getByText(/mostrando só os mais recentes/)).toBeTruthy();
+  });
+});
+
 describe("\"Separar o próximo\"", () => {
   const proximo = () => screen.getByText(/Separar o próximo/).closest("a")!.getAttribute("href");
 

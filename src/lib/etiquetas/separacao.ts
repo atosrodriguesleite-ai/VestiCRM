@@ -75,6 +75,8 @@ export type PedidoNaFila = {
 
 /** Teto da fila: acima disso a tela DIZ que cortou (nunca esconde em silêncio). */
 export const TETO_DA_FILA = 500;
+/** Teto dos separados que já saíram (a conferência dos últimos 7 dias): acima disso a tela diz. */
+export const TETO_DOS_ENVIADOS = 300;
 
 const selecao = {
   id: true,
@@ -203,10 +205,10 @@ export async function pedidosNaLoja(
  */
 export async function filaDeSeparacao(
   user: SessionUser
-): Promise<{ aSeparar: PedidoNaFila[]; separados: PedidoNaFila[]; cortada: boolean }> {
+): Promise<{ aSeparar: PedidoNaFila[]; separados: PedidoNaFila[]; cortada: boolean; aguardandoCortada: boolean; enviadosCortados: boolean }> {
   const desde = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const baseWhere = { ...orderScope(user), status: { in: [...STATUS_NA_FILA] }, items: { some: {} } };
-  const [aSeparar, totalASeparar, separados] = await Promise.all([
+  const [aSeparar, totalASeparar, esperandoEnvio, jaSairam] = await Promise.all([
     db.order.findMany({
       where: { ...baseWhere, separadoEm: null },
       select: selecao,
@@ -216,25 +218,35 @@ export async function filaDeSeparacao(
       take: TETO_DA_FILA,
     }),
     db.order.count({ where: { ...baseWhere, separadoEm: null } }),
-    // separados: SÓ pelo carimbo — o pedido separado de manhã e enviado à
-    // tarde continua na conferência (o filtro de status o sumia). E o
-    // separado que AINDA ESTÁ NA LOJA fica, tenha o tempo que tiver (RN-115):
-    // o pacote esquecido há 10 dias é quem mais precisa do plano de envio
+    // SEPARADOS QUE AINDA ESTÃO NA LOJA (RN-115): todos, tenham o tempo que
+    // tiverem — o pacote esquecido há 10 dias é quem mais precisa do plano de
+    // envio. Consulta PRÓPRIA, do separado há mais tempo para o mais novo:
+    // numa lista só com os que já saíram, a loja que separa 40 por dia passava
+    // de 200 em uma semana e os mais ANTIGOS esperando envio caíam para fora
+    // da tela, sem aviso (achado da auditoria, 11/12/2026)
     db.order.findMany({
-      where: {
-        ...orderScope(user),
-        OR: [{ separadoEm: { gte: desde } }, { separadoEm: { not: null }, status: { in: [...STATUS_NA_FILA] } }],
-      },
+      where: { ...orderScope(user), separadoEm: { not: null }, status: { in: [...STATUS_NA_FILA] } },
+      select: selecao,
+      orderBy: { separadoEm: "asc" },
+      take: TETO_DA_FILA + 1,
+    }),
+    // os que já saíram: SÓ pelo carimbo dos últimos 7 dias — o pedido separado
+    // de manhã e enviado à tarde continua na conferência
+    db.order.findMany({
+      where: { ...orderScope(user), separadoEm: { gte: desde }, status: { notIn: [...STATUS_NA_FILA] } },
       select: selecao,
       orderBy: { separadoEm: "desc" },
-      take: 200,
+      take: TETO_DOS_ENVIADOS + 1,
     }),
   ]);
-  // quem espera o envio vem primeiro, do separado há mais tempo para o mais novo
-  const feitos = separados.map((p) => linha(p, user.id));
-  const esperando = feitos.filter((l) => l.naLoja).reverse();
-  const jaSairam = feitos.filter((l) => !l.naLoja);
-  return { aSeparar: aSeparar.map((p) => linha(p, user.id)), separados: [...esperando, ...jaSairam], cortada: totalASeparar > aSeparar.length };
+  return {
+    aSeparar: aSeparar.map((p) => linha(p, user.id)),
+    // quem espera o envio vem primeiro
+    separados: [...esperandoEnvio.slice(0, TETO_DA_FILA), ...jaSairam.slice(0, TETO_DOS_ENVIADOS)].map((p) => linha(p, user.id)),
+    cortada: totalASeparar > aSeparar.length,
+    aguardandoCortada: esperandoEnvio.length > TETO_DA_FILA,
+    enviadosCortados: jaSairam.length > TETO_DOS_ENVIADOS,
+  };
 }
 
 export type EstadoDaSeparacao = {
@@ -734,7 +746,11 @@ export async function concluirSeparacao(
         description:
           // o histórico DIZ como cada peça foi conferida: o clique não
           // confere a peça como o leitor, e quem lê depois precisa saber
-          (r.naMao === 0
+          // nada bipado nem conferido (tudo em falta, ou só peça sem código): dizer
+          // "com leitor: 0 de 3" contaria uma conferência que não houve (auditoria)
+          (r.naMao === 0 && r.bipadas === 0
+            ? `Separação concluída por ${user.name} sem peça conferida (de ${r.pedidas} com código)`
+            : r.naMao === 0
             ? `Separado com leitor por ${user.name}: ${r.bipadas} de ${r.pedidas} peças bipadas`
             : r.bipadas === 0
               ? `Separado SEM leitor por ${user.name}: ${r.naMao} de ${r.pedidas} ${r.pedidas === 1 ? "peça conferida" : "peças conferidas"} na mão (clique)`

@@ -6,6 +6,7 @@
  *   DATABASE_URL=... AUTH_SECRET=... NODE_PATH=./node_modules npx tsx --tsconfig tsconfig.json scripts/confere-separacao.ts
  */
 import { db } from "@/lib/db";
+import { aplicarRastreio } from "@/lib/rastreio";
 import type { SessionUser } from "@/lib/auth";
 import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta, registrarNaMao, registrarProducao, registrarPronta, producaoParaATv } from "@/lib/etiquetas/separacao";
 import { pacoteMudou } from "@/lib/etiquetas/separacao-regra";
@@ -390,6 +391,21 @@ async function main() {
   await db.order.update({ where: { id: prod2.id }, data: { status: "PAGO" } });
   const voltou = (await filaDeSeparacao(sAdmin)).aSeparar.find((x) => x.id === prod2.id);
   check("producao: restaurado, o rascunho descartado não traz a produção de volta", !!voltou && voltou.producao === null);
+
+  // AUDITORIA (11/12/2026) — a transportadora posta o pacote com a separação ainda em andamento:
+  // o rastreio muda o pedido para ENVIADO sozinho e o rascunho tem que ser descartado, como nas outras portas
+  const postado = await mk(35, "PAGO", { paidAt: new Date() });
+  await item(postado.id, vR.id, 2);
+  await registrarProducao(sLara, postado.id, vR.id, 2);
+  const envioDoPostado = await db.shipping.create({ data: { orderId: postado.id, meOrderId: `me-${tag}`, meStatus: "ETIQUETA" } });
+  await aplicarRastreio({
+    companyId: loja.id,
+    envio: { id: envioDoPostado.id, orderId: postado.id, meStatus: "ETIQUETA", trackingCode: null, shippedAt: null, deliveredAt: null, publicCode: null, prazoDias: null, previstoAte: null },
+    tracking: { tracking: "BR999", status: "posted", postedAt: new Date() },
+  });
+  check("rastreio: o pedido postado pela transportadora vira ENVIADO", (await db.order.findUnique({ where: { id: postado.id } }))?.status === "ENVIADO");
+  check("rastreio: e a separação em andamento dele é DESCARTADA (não fica pendurada)", (await db.separacao.count({ where: { orderId: postado.id, concluidaEm: null, descartadaEm: null } })) === 0);
+  check("rastreio: a peça dele sai da TV da produção", !(await producaoParaATv(sAdmin)).pedidos.some((x) => x.id === postado.id));
 
   await db.company.delete({ where: { id: loja.id } });
 }

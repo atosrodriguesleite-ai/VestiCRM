@@ -104,7 +104,7 @@ function textoDoFrete(f: LinhaDaFila["frete"]): string | null {
 /** Os cartões do topo: cada um é um número E o filtro que abre a lista dele. */
 const CARTOES: { visao: Visao; rotulo: string; dica: string; icone: typeof Clock; tom: "neutro" | "atencao" | "alerta" | "feito" }[] = [
   { visao: "separar", rotulo: "A separar", dica: "pagos, esperando o leitor", icone: ScanBarcode, tom: "neutro" },
-  { visao: "producao", rotulo: "Para produção", dica: "peças que não tinha no estoque", icone: Scissors, tom: "atencao" },
+  { visao: "producao", rotulo: "Para produção", dica: "pedidos com peça na produção", icone: Scissors, tom: "atencao" },
   { visao: "aguardando", rotulo: "Aguardando envio", dica: "separados, falta despachar", icone: PackageCheck, tom: "neutro" },
   { visao: "hoje", rotulo: "Saem hoje", dica: "previsão para hoje ou vencida", icone: CalendarClock, tom: "atencao" },
   { visao: "parados", rotulo: "Parados", dica: "pagos há 2 dias úteis ou mais", icone: AlarmClock, tom: "alerta" },
@@ -141,12 +141,18 @@ export function SeparacaoView({
   aSeparar,
   separados,
   cortada,
+  aguardandoCortada = false,
+  enviadosCortados = false,
   agora: agoraDoServidor,
   atalhoDeCompra,
 }: {
   aSeparar: LinhaDaFila[];
   separados: LinhaDaFila[];
   cortada: boolean;
+  /** os separados esperando envio passaram do teto da tela */
+  aguardandoCortada?: boolean;
+  /** os separados que já saíram nos últimos 7 dias passaram do teto da tela */
+  enviadosCortados?: boolean;
   /** o instante em que o servidor montou a página: "há X dias" e "sai hoje" saem do mesmo relógio nos dois lados */
   agora: string;
   /** a loja tem o Melhor Envio ligado e a pessoa pode comprar etiqueta: a linha sem etiqueta ganha o atalho */
@@ -387,6 +393,10 @@ export function SeparacaoView({
             {lista.length} pedido{lista.length === 1 ? "" : "s"}
             {busca && lista.length !== contagem[visao] ? ` de ${contagem[visao]}` : ""}
             {cortada && (visao === "separar" || visao === "producao" || visao === "hoje" || visao === "parados") && <span className="text-amber-700"> · mostrando só os {aSeparar.length} mais antigos</span>}
+            {aguardandoCortada && (visao === "aguardando" || visao === "hoje" || visao === "parados") && (
+              <span className="text-amber-700"> · há mais separados esperando envio do que a tela mostra (os mais antigos estão aqui)</span>
+            )}
+            {enviadosCortados && visao === "enviados" && <span className="text-amber-700"> · mostrando só os mais recentes</span>}
           </span>
         </div>
         {/* RN-116 — O QUE PRODUZIR, somado por peça, com os pedidos de cada uma */}

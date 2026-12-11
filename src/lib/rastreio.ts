@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { descartarSeparacaoAtiva, travarPedido } from "./etiquetas/separacao";
+import { saiuDaFila } from "./etiquetas/separacao-regra";
 import { db } from "./db";
 import { meTracking } from "./melhorenvio";
 import { orderNumber, PAID_ORDER_STATUSES } from "./orders";
@@ -359,11 +361,18 @@ async function fazerPedidoAndar(
   // pode ser cortada no meio — pedido que amanhece "Entregue" sem uma linha
   // explicando deixa a lojista sem saber se foi gente ou robô
   const trocou = await db.$transaction(async (tx) => {
+    // a mesma fila por pedido do bipe: o descarte não cruza com um bipe em voo
+    await travarPedido(tx, pedido.id);
     const r = await tx.order.updateMany({
       where: { id: pedido.id, companyId, status: pedido.status as never },
       data: { status: novo },
     });
     if (r.count === 0) return false; // outra rodada/pessoa mudou antes: fica o dela
+    // SAIU DA FILA DE SEPARAÇÃO (RN-060): o pacote foi postado com a separação
+    // ainda em andamento — o rascunho não vale mais. As outras portas que
+    // tiram o pedido da fila já descartavam; esta ficou de fora, e o rascunho
+    // (com as peças "na produção") sobrevivia ao envio (achado da auditoria)
+    if (saiuDaFila(pedido.status, novo)) await descartarSeparacaoAtiva(tx, companyId, pedido.id);
     await tx.orderEvent.create({
       data: { orderId: pedido.id, type: "ENVIO", description: detalhe },
     });

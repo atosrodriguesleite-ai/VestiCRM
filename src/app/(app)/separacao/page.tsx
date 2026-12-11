@@ -35,6 +35,8 @@ export default async function SeparacaoPage() {
         aSeparar={paraTela(fila.aSeparar)}
         separados={paraTela(fila.separados)}
         cortada={fila.cortada}
+        aguardandoCortada={fila.aguardandoCortada}
+        enviadosCortados={fila.enviadosCortados}
         agora={new Date().toISOString()}
         atalhoDeCompra={atalhoDeCompra}
       />

@@ -4390,9 +4390,11 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   conferência. **Pedido que SAI da fila com separação em andamento**
   (cancelado, devolvido a orçamento ou a aguardando pagamento) tem o
   rascunho **DESCARTADO** (`Separacao.descartadaEm`, `descartarSeparacaoAtiva`
-  nas DUAS portas que tiram pedido da fila — a edição do pedido e o
-  cancelamento vindo da Nuvemshop —, decididas pela mesma função pura
-  `saiuDaFila`; as duas tomam a MESMA trava por pedido do bipe, senão o
+  nas TRÊS portas que tiram pedido da fila — a edição do pedido, o
+  cancelamento vindo da Nuvemshop e o rastreio que marca "Enviado" sozinho
+  quando a transportadora posta (esta ficou de fora até a auditoria de
+  11/12/2026: o rascunho, com as peças "na produção", sobrevivia ao envio) —,
+  decididas pela mesma função pura `saiuDaFila`; as duas tomam a MESMA trava por pedido do bipe, senão o
   primeiro bipe, que ainda vai criar a separação, se cruzava com o descarte
   e o rascunho nascia depois dele — achado da revisão): as peças voltaram para a arara e "2 de 5
   bipadas" não vale mais — ao voltar a pago, recomeça do zero, numa linha
@@ -4547,6 +4549,21 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   é um cartão com a tarja de estado à esquerda (cinza, âmbar, vermelha,
   verde), a ajuda saiu do caminho (botão "i") e "Separar o próximo" pula o
   pedido que uma colega já está separando.
+  **Auditoria do módulo (11/12/2026, pedido do dono: "garanta que tudo bate")**:
+  `scripts/confere-numeros-separacao.ts` roda a conta de cada tela lado a
+  lado contra o Postgres, só lendo — fila × folha da expedição × banco cru,
+  cada cartão × a lista dele, a linha da fila × a tela do bipe × os itens do
+  pedido (bipadas + na mão + falta + produção + sem destino = pedidas), o
+  quadro "O que produzir" × a folha de produção × a TV, e a separação
+  concluída × o carimbo × as faltas gravadas. Três achados corrigidos: os
+  **separados esperando envio têm consulta PRÓPRIA** (todos os que estão na
+  loja, do mais antigo para o mais novo, teto de 500 dito na tela) — numa
+  lista só com os que já saíram, cortada em 200 pelos mais recentes, a loja
+  que separa 40 por dia perdia da tela justamente os pacotes esquecidos há
+  mais tempo, sem aviso; os que já saíram têm teto de 300, também dito; o
+  histórico do pedido concluído sem nenhuma peça conferida (tudo em falta)
+  deixou de dizer "Separado com leitor: 0 de N"; e a legenda do cartão "Para
+  produção" diz o que o número conta (PEDIDOS, não peças).
   **Limites ditos**: o plano é plano — não muda status, não compra etiqueta
   e não avisa ninguém quando a previsão vence (o vermelho na tela é o aviso
   por enquanto; sino e celular ficaram para depois, decisão de escopo); o
