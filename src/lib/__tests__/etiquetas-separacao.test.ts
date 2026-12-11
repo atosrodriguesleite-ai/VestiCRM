@@ -116,7 +116,7 @@ describe("RN-060: concluir", () => {
     expect(podeConcluir(itens)).toBe(false); // falta a linha B
     itens = aplicarBipe(itens, avaliarBipe(itens, B));
     expect(podeConcluir(itens)).toBe(true);
-    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 3, naMao: 0, faltas: 0, producao: 0, faltamBipar: 0, soFaltaProducao: false, completa: true });
+    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 3, naMao: 0, faltas: 0, producao: 0, prontas: 0, faltamBipar: 0, soFaltaProducao: false, completa: true });
   });
 
   it("a falta declarada fecha a linha e é contada à parte (o pacote sai incompleto, e isso é DITO)", () => {
@@ -173,7 +173,7 @@ describe("RN-060: conferir na mão, sem leitor (o clique na peça)", () => {
     itens = marcarNaMao(itens, "vb", true);
     expect(podeConcluir(itens)).toBe(true);
     // o que foi na mão é contado À PARTE do que o leitor conferiu
-    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 0, naMao: 3, faltas: 0, producao: 0, faltamBipar: 0, soFaltaProducao: false, completa: true });
+    expect(resumoDaSeparacao(itens)).toEqual({ pedidas: 3, bipadas: 0, naMao: 3, faltas: 0, producao: 0, prontas: 0, faltamBipar: 0, soFaltaProducao: false, completa: true });
   });
 
   it("desmarcar devolve a linha — e só tira o que foi na mão: bipe e falta ficam", () => {
@@ -377,8 +377,10 @@ describe("RN-116: passar para a produção", () => {
     const r = resumoDaSeparacao(itens);
     expect(r).toMatchObject({ producao: 4, faltamBipar: 4, soFaltaProducao: true, completa: false });
     expect(producaoDoPedido(itens)).toEqual({
-      pecas: [{ variantId: "va", rotulo: "Regata Alça", detalhe: "Preto · M", quantidade: 4, desde: null }],
+      pecas: [{ variantId: "va", rotulo: "Regata Alça", detalhe: "Preto · M", quantidade: 4, desde: null, pronta: 0 }],
       total: 4,
+      prontas: 0,
+      nadaParaSeparar: true,
       soFaltaEla: true,
     });
   });

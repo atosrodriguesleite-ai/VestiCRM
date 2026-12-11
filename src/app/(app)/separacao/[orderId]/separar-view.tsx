@@ -685,6 +685,17 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
           </span>
         </div>
       )}
+      {resumo.prontas > 0 && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-sm px-4 py-2.5 flex items-start gap-2">
+          <Check className="size-4 mt-0.5 shrink-0" />
+          <span>
+            <b>
+              {resumo.prontas} peça{resumo.prontas === 1 ? "" : "s"} já {resumo.prontas === 1 ? "voltou" : "voltaram"} da produção.
+            </b>{" "}
+            Bipe ou toque na peça para conferir — é a conferência que a tira da lista da produção.
+          </span>
+        </div>
+      )}
       {deOutro && quem && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-sm px-4 py-2.5 flex items-start gap-2">
           <User className="size-4 mt-0.5 shrink-0" />
@@ -786,6 +797,12 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
                           {naMaoDaLinha > 0 && <span className="text-emerald-700"> · {naMaoDaLinha} conferida{naMaoDaLinha === 1 ? "" : "s"} na mão</span>}
                           {i.falta > 0 && <span className="text-amber-700"> · {i.falta} em falta</span>}
                           {naProducao > 0 && <span className="text-violet-700"> · {naProducao} na produção</span>}
+                          {(i.pronta ?? 0) > 0 && (
+                            <span className="text-emerald-700 font-medium">
+                              {" "}
+                              · {i.pronta === naProducao ? "já voltou pronta" : `${i.pronta} já ${i.pronta === 1 ? "voltou pronta" : "voltaram prontas"}`} — conferir
+                            </span>
+                          )}
                         </div>
                       </div>
                     </>

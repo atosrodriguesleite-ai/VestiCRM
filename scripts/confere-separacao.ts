@@ -7,7 +7,7 @@
  */
 import { db } from "@/lib/db";
 import type { SessionUser } from "@/lib/auth";
-import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta, registrarNaMao, registrarProducao } from "@/lib/etiquetas/separacao";
+import { estadoDaSeparacao as abrirSeparacao, concluirSeparacao as concluirDeVerdade, descartarSeparacaoAtiva, desfazerCarimboDeSeparacao, filaDeSeparacao, registrarBipe, registrarFalta, registrarNaMao, registrarProducao, registrarPronta, producaoParaATv } from "@/lib/etiquetas/separacao";
 import { pacoteMudou } from "@/lib/etiquetas/separacao-regra";
 import { dadosDeEnvioDoPedido } from "@/lib/etiquetas/imprimir";
 import { sincronizarPedidoNoFinanceiro } from "@/lib/financeiro/porta-vendas";
@@ -355,6 +355,32 @@ async function main() {
   check("producao: zero tira, e o histórico diz", "ok" in tirou && !tirou.item.producao && evT.some((e) => e.description.includes("tirou da produção")));
   await registrarProducao(sLara, prod2.id, vR.id, 2);
   check("producao: pedido de colega (RN-007) é recusado", "erro" in (await registrarProducao(sessao({ ...outra, role: "SELLER" }), prod2.id, vR.id, 1)));
+
+  // RN-117 — PEÇA PRONTA: a expedição avisa que voltou da produção; o pedido volta para "A separar"
+  const naTv0 = await producaoParaATv(sAdmin);
+  check("pronta: a TV lê o pedido com peça na produção", naTv0.pedidos.some((x) => x.id === prod2.id && x.producao?.total === 2));
+  const antesDaPronta = (await filaDeSeparacao(sAdmin)).aSeparar.find((x) => x.id === prod2.id);
+  check("pronta: antes, o pedido só espera a produção", antesDaPronta?.producao?.soFaltaEla === true);
+  const quemSeparava = (await db.separacao.findFirst({ where: { orderId: prod2.id, concluidaEm: null, descartadaEm: null } }))?.userId;
+  const pronta1 = await registrarPronta(sAdmin, prod2.id, vR.id, true);
+  check("pronta: marca tudo que a linha tem na produção, com a data", "ok" in pronta1 && pronta1.item.pronta === 2 && !!pronta1.item.prontaEm && pronta1.item.producao === 2);
+  const depoisDaPronta = (await filaDeSeparacao(sAdmin)).aSeparar.find((x) => x.id === prod2.id);
+  check("pronta: o pedido deixa de ser 'só esperar' e a fila diz quantas voltaram", depoisDaPronta?.producao?.prontas === 2 && depoisDaPronta.producao.soFaltaEla === false);
+  check("pronta: quem avisa NÃO assume a separação", (await db.separacao.findFirst({ where: { orderId: prod2.id, concluidaEm: null, descartadaEm: null } }))?.userId === quemSeparava);
+  const evPronta = await db.orderEvent.findMany({ where: { orderId: prod2.id, type: "SEPARACAO" } });
+  check("pronta: o histórico diz quem marcou", evPronta.some((e) => e.description.includes("marcou como PRONTA: 2× ")));
+  check("pronta: marcar de novo não repete o histórico", "ok" in (await registrarPronta(sAdmin, prod2.id, vR.id, true)) && (await db.orderEvent.count({ where: { orderId: prod2.id, description: { contains: "marcou como PRONTA" } } })) === 1);
+  check("pronta: NÃO conclui só por estar pronta", "erro" in (await concluirSeparacao(sLara, prod2.id, [])));
+  check("pronta: pedido de colega (RN-007) é recusado", "erro" in (await registrarPronta(sessao({ ...outra, role: "SELLER" }), prod2.id, vR.id, true)));
+  const desfez = await registrarPronta(sAdmin, prod2.id, vR.id, false);
+  check("pronta: desfazer volta a esperar, e o histórico diz", "ok" in desfez && !desfez.item.pronta && (await db.orderEvent.count({ where: { orderId: prod2.id, description: { contains: 'desfez o "pronta"' } } })) === 1);
+  await registrarPronta(sAdmin, prod2.id, vR.id, true);
+  const cod = (await abrirSeparacao(sLara, prod2.id)) as { itens: { variantId: string; codigo: string }[] };
+  const bipeDaPronta = await registrarBipe(sLara, prod2.id, cod.itens.find((i) => i.variantId === vR.id)!.codigo);
+  check("pronta: o bipe da que chegou tira da produção E da pronta (resta 1 e 1)", "aceito" in bipeDaPronta && bipeDaPronta.aceito && bipeDaPronta.item.producao === 1 && bipeDaPronta.item.pronta === 1);
+  const semProducao = await mk(34, "PAGO", { paidAt: new Date() });
+  await item(semProducao.id, vR.id, 1);
+  check("pronta: peça que não está na produção é recusada", "erro" in (await registrarPronta(sAdmin, semProducao.id, vR.id, true)));
   await db.$transaction(async (tx) => {
     await tx.order.update({ where: { id: prod2.id }, data: { status: "CANCELADO" } });
     await descartarSeparacaoAtiva(tx, loja.id, prod2.id);

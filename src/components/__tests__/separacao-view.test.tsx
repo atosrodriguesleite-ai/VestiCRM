@@ -119,10 +119,10 @@ describe("\"Separar o próximo\"", () => {
 
 // RN-116 — o cartão da produção
 describe("RN-116: o cartão \"Para produção\"", () => {
-  const peca = (quantidade: number) => ({ variantId: "v1", rotulo: "Regata Alça", detalhe: "Preto · M", quantidade, desde: null });
+  const peca = (quantidade: number) => ({ variantId: "v1", rotulo: "Regata Alça", detalhe: "Preto · M", quantidade, desde: null, pronta: 0 });
   const fila = [
-    linha({ id: "1", producao: { pecas: [peca(4)], total: 4, soFaltaEla: true } }),
-    linha({ id: "2", producao: { pecas: [peca(3)], total: 3, soFaltaEla: false } }),
+    linha({ id: "1", producao: { pecas: [peca(4)], total: 4, prontas: 0, nadaParaSeparar: true, soFaltaEla: true } }),
+    linha({ id: "2", producao: { pecas: [peca(3)], total: 3, prontas: 0, nadaParaSeparar: false, soFaltaEla: false } }),
     linha({ id: "7" }),
   ];
 

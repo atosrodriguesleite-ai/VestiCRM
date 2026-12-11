@@ -700,3 +700,179 @@ body.teclado-aberto .so-com-teclado {
     display: none;
   }
 }
+
+/* ── MODO TV DA PRODUÇÃO (RN-117): a tela da parede ───────────────────────
+   Escura, de alto contraste e com letra grande: é lida de longe, por quem
+   está costurando. O movimento é pouco e lento (uma TV ligada o dia todo
+   não pode cansar), e some com "reduzir movimento". */
+.ptv-raiz {
+  --ptv-fundo: #070b14;
+  --ptv-painel: #0e1524;
+  --ptv-borda: #1f2b45;
+  --ptv-texto: #eaf1ff;
+  --ptv-suave: #8fa3c8;
+  --ptv-luz: #7c9cff;
+  --ptv-luz2: #b07cff;
+  --ptv-alerta: #ff5d6c;
+  --ptv-atencao: #ffb020;
+  --ptv-ok: #3ee08f;
+  color: var(--ptv-texto);
+  background:
+    radial-gradient(ellipse 80% 55% at 12% -10%, rgba(124, 156, 255, 0.22), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 100% 0%, rgba(176, 124, 255, 0.16), transparent 60%),
+    var(--ptv-fundo);
+  font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+}
+.ptv-grade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(124, 156, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(124, 156, 255, 0.07) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 78%);
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 78%);
+  animation: ptv-grade 40s linear infinite;
+}
+@keyframes ptv-grade {
+  to {
+    background-position: 56px 56px;
+  }
+}
+.ptv-painel {
+  background: linear-gradient(180deg, rgba(20, 30, 52, 0.92), rgba(12, 18, 32, 0.92));
+  border: 1px solid var(--ptv-borda);
+  border-radius: 1.1rem;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.9);
+}
+.ptv-cartao {
+  position: relative;
+  overflow: hidden;
+  animation: ptv-entrar 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ptv-cartao::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0.45rem;
+  background: var(--ptv-tom, linear-gradient(180deg, var(--ptv-luz), var(--ptv-luz2)));
+}
+.ptv-cartao[data-tom="alerta"] {
+  --ptv-tom: var(--ptv-alerta);
+  border-color: rgba(255, 93, 108, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 93, 108, 0.18), 0 0 38px -12px rgba(255, 93, 108, 0.7);
+}
+.ptv-cartao[data-tom="atencao"] {
+  --ptv-tom: var(--ptv-atencao);
+  border-color: rgba(255, 176, 32, 0.45);
+}
+.ptv-cartao[data-novo="1"] {
+  animation: ptv-entrar 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both, ptv-novo 1.8s ease-in-out 0.55s 6;
+}
+@keyframes ptv-entrar {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+}
+@keyframes ptv-novo {
+  50% {
+    box-shadow: 0 0 0 2px rgba(124, 156, 255, 0.9), 0 0 60px -6px rgba(124, 156, 255, 0.95);
+  }
+}
+.ptv-numero {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  background: linear-gradient(180deg, #ffffff 10%, #a9bfff 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgba(124, 156, 255, 0.45));
+}
+.ptv-cartao[data-tom="alerta"] .ptv-numero {
+  background: linear-gradient(180deg, #ffffff 10%, #ff9aa4 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 22px rgba(255, 93, 108, 0.5));
+}
+.ptv-tamanho {
+  display: grid;
+  place-items: center;
+  border-radius: 1rem;
+  border: 1px solid rgba(124, 156, 255, 0.55);
+  background: linear-gradient(160deg, rgba(124, 156, 255, 0.22), rgba(176, 124, 255, 0.1));
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.ptv-selo {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 0.2em 0.75em;
+}
+.ptv-selo[data-tom="alerta"] {
+  background: var(--ptv-alerta);
+  color: #1a0306;
+  animation: ptv-pisca 1.4s ease-in-out infinite;
+}
+.ptv-selo[data-tom="atencao"] {
+  background: rgba(255, 176, 32, 0.16);
+  color: var(--ptv-atencao);
+  border: 1px solid rgba(255, 176, 32, 0.5);
+}
+.ptv-selo[data-tom="novo"] {
+  background: var(--ptv-luz);
+  color: #060a16;
+}
+@keyframes ptv-pisca {
+  50% {
+    opacity: 0.55;
+  }
+}
+.ptv-vivo {
+  animation: ptv-pisca 1.6s ease-in-out infinite;
+}
+.ptv-barra {
+  transform-origin: left;
+  animation: ptv-barra linear both;
+}
+@keyframes ptv-barra {
+  from {
+    transform: scaleX(0);
+  }
+}
+.ptv-botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 2.4rem;
+  min-width: 2.4rem;
+  padding: 0 0.7rem;
+  border-radius: 9999px;
+  border: 1px solid var(--ptv-borda);
+  background: rgba(14, 21, 36, 0.8);
+  color: var(--ptv-suave);
+  font-size: 0.8rem;
+  transition: opacity 0.4s, background 0.2s;
+}
+.ptv-botao:hover {
+  background: #17223a;
+  color: var(--ptv-texto);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ptv-grade,
+  .ptv-cartao,
+  .ptv-cartao[data-novo="1"],
+  .ptv-selo[data-tom="alerta"],
+  .ptv-vivo,
+  .ptv-barra {
+    animation: none;
+  }
+}

@@ -4630,8 +4630,9 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   ordem de produção — não cria corte nem lote no módulo Produção, não mexe
   em estoque e não avisa ninguém no sino (o histórico do pedido e a tela são
   o aviso; a vendedora vê no histórico); o status do pedido não muda (segue
-  "Pago"); a produção não tem prazo nem "pronto" próprio — quem tira a peça
-  da lista é a conferência dela no pedido; a peça sem código de barras
+  "Pago"); a produção não tem prazo; o aviso de que a peça voltou é o
+  "pronta" da RN-117 (que devolve o pedido para "A separar") — mas quem TIRA
+  a peça da lista continua sendo a conferência dela no pedido; a peça sem código de barras
   (apagada do cadastro) não tem linha e não vai para a produção por aqui; e
   a fila olha os 500 pedidos mais antigos (a tela e a folha dizem quando
   cortou). Guardado em `etiquetas-separacao.test.ts` (a regra),
@@ -4640,6 +4641,80 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   local (`scripts/confere-separacao.ts`, bloco "producao": o corte no
   servidor, a fila, o pedido que não conclui, o próximo que pula, a peça que
   chega, a troca por falta, o cancelado e o restaurado).
+  **RN-117 · A PEÇA QUE VOLTOU DA PRODUÇÃO É MARCADA "PRONTA" PELA EXPEDIÇÃO,
+  E A PRODUÇÃO SÓ LÊ A TV** (`marcarPronta`, `aindaNaProducao` e
+  `comProducaoNoTeto` em `lib/etiquetas/separacao-regra.ts`;
+  `registrarPronta` e `producaoParaATv` em `lib/etiquetas/separacao.ts`,
+  rotas `/api/etiquetas/separacao/[orderId]/pronta` e
+  `/api/etiquetas/separacao/producao-tv`; `lib/etiquetas/producao-tv-regra.ts`
+  pura; `separacao/modo-tv-producao.tsx`, 11/12/2026): pedido do dono com o
+  print do quadro "O que produzir" — *"esses produtos, depois que são
+  produzidos, teria que ter uma forma de informar que foi feito e voltar para
+  separação"* e, decidido com ele em três respostas, **quem marca é a pessoa
+  da separação**, **pedido por pedido**, e **a produção não tem acesso ao
+  sistema**: ela só olha uma tela na parede, que por isso *"precisa se
+  atualizar sozinha"* e ser *"dinâmica, bonita, tecnológica e de fácil
+  leitura"*. A RN-116 dizia "ninguém dá baixa na lista": continua valendo
+  para FECHAR a linha, mas faltava o aviso — o pedido que só espera a
+  produção sai de "A separar" e do "Separar o próximo", e ficava parado com a
+  peça já pronta na bancada. Sete réguas: (1) **"pronta" é AVISO, não
+  conferência** (`ItemDaSeparacao.pronta`, nunca acima de `producao`): a
+  linha continua aberta e o servidor continua recusando concluir — pronta que
+  fechasse a linha deixaria o pedido sair sem ninguém ter posto a peça na
+  caixa; (2) **vale para tudo que a linha daquele pedido tem na produção** (a
+  entrega em parte se resolve abrindo o pedido e conferindo as que chegaram)
+  e **desfazer zera**; a data fica gravada (`prontaEm`); (3) **a conferida
+  sai da pronta primeiro** (`comProducaoNoTeto(i, porConferencia)`): bipe ou
+  conferência na mão que consome a produção consome a pronta; a falta e a
+  quantidade diminuída tiram primeiro a que NÃO ficou pronta, e a pronta só é
+  cortada no que não cabe mais — lida do banco torta, também é cortada;
+  (4) **o pedido com peça pronta tem o que fazer AGORA**: deixa de ser "só
+  espera a produção" (`soFaltaEla`/`soFaltaProducao` exigem zero prontas;
+  `nadaParaSeparar` guarda o "fora a produção, não há peça para separar"),
+  volta para "A separar" com o selo verde "peça pronta — conferir" e a faixa
+  "Voltou da produção", volta a ser oferecido pelo "Separar o próximo" e
+  pelo modo bancada, e segue contado em "Para produção" até ser conferido;
+  (5) **a peça pronta sai do "o que fazer"** — no quadro (o número é o que
+  FALTA; a linha fica, em verde, com o "desfazer"), na folha impressa e na
+  TV; `somarParaProducao` devolve `quantidade` (a fazer) e `prontas` à
+  parte, e a régua é UMA para os três; (6) **a porta** (`registrarPronta`) é
+  a da Separação — toda a equipe com o módulo, só o pedido que a pessoa
+  enxerga (RN-007/RN-013), sob a MESMA fila por pedido do bipe, pedido ainda
+  na loja —, recusa a peça que não está mais na produção daquele pedido (a
+  tela desfaz a marcação e diz), **não assume a separação** (quem avisa que
+  chegou não é quem está separando) e escreve no histórico do pedido quem
+  marcou ou desfez, uma vez (marcar de novo não repete); a tela muda na hora
+  pela mesma conta e pede a fila de novo; (7) **o Modo TV da produção**
+  (botão no quadro e `/separacao?tv=1`, o endereço que fica salvo na TV): tela
+  cheia escura, de letra grande, com o placar (peças para fazer, pedidos
+  esperando, com pressa, prontas na conferência), um cartão por peça —
+  **quantidade** enorme, modelo, cor com a bolinha (as cores da loja,
+  `makeSwatch`), **tamanho em destaque** e os **números dos pedidos** —, na
+  ordem da pressa pela régua da expedição (RN-115: envio atrasado, envio
+  hoje, depois o pago há mais dias úteis; o selo vermelho pisca), a peça que
+  acabou de entrar acende como **NOVO** por 2 minutos, a lista que não cabe
+  vira **páginas que se revezam** a cada 12 s (quantos cartões cabem é
+  medido na tela de verdade), relógio, e o recado "terminou? entregue na
+  expedição". **Pede de novo a cada 20 s, só com a aba visível**, mantém a
+  última lista quando um pedido falha e DIZ o que foi (a régua da RN-088 e
+  da RN-104), e pede ao aparelho para não apagar o visor (onde o navegador
+  deixa). A porta da TV é leve (só as separações com a palavra "producao" no
+  rascunho, dos pedidos na loja) e **não leva nome de cliente**: na parede
+  vai só o número do pedido. **Limites ditos**: a TV precisa de **login no
+  aparelho** (a porteira é a da Separação; não é link público) e a sessão
+  tem teto de 30 dias (RN-064) — uma vez por mês alguém entra de novo, e a
+  tela diz quando venceu; quem entra como vendedora vê só os pedidos dela
+  (RN-007) — na TV, entrar com um acesso de gerência; "pronta" não mexe em
+  estoque, não cria nada no módulo Produção e não avisa ninguém no sino; se
+  ninguém marcar "pronta", a peça segue na TV até ser conferida no pedido
+  (que também a tira de lá); a entrega em parte de uma mesma linha não tem
+  número próprio (ou marca a linha, ou confere no pedido as que chegaram); a
+  TV cobre a pílula de versão nova (RN-113) — ela só pega versão nova quando
+  alguém recarrega; e o desenho foi conferido no navegador em tamanho de TV
+  e de celular, **não numa TV de verdade**. Guardado em
+  `producao-pronta.test.ts` (a regra, as visões, a soma e a TV) e
+  `modo-tv-producao.test.tsx` (a TV e o botão "Pronta" em jsdom), e provado
+  contra o Postgres local (`scripts/confere-separacao.ts`, bloco "pronta").
 - **Estoque** (gated por loja, `Company.estoqueEnabled`, porteira em
   `lib/estoque/gate.ts`; desenhado com o dono em 09/09/2026 e entregue em
   quatro abas — Inventário, Mínimos, Painel, Produção (e, desde 08/10/2026,

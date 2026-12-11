@@ -91,6 +91,14 @@ export type ItemDaSeparacao = {
   producao?: number;
   /** quando a linha foi passada para a produção (ISO) — quem grava é o servidor */
   producaoEm?: string;
+  /**
+   * quantas das que estão na produção já ficaram PRONTAS (RN-117): a
+   * confecção entregou e a expedição avisou. É só o AVISO — a peça continua
+   * aberta até ser bipada ou conferida no pedido. Nunca passa de `producao`.
+   */
+  pronta?: number;
+  /** quando foi marcada pronta (ISO) — quem grava é o servidor */
+  prontaEm?: string;
 };
 
 /** Quantas peças da linha já têm destino: bipada, conferida na mão ou em falta. */
@@ -104,15 +112,33 @@ export function resolvidas(i: ItemDaSeparacao): number {
  * ninguém precisa lembrar de "dar baixa" na lista. Toda função que mexe
  * numa linha passa por aqui.
  */
-export function comProducaoNoTeto(i: ItemDaSeparacao): ItemDaSeparacao {
-  const cabe = Math.max(0, Math.min(Math.floor(i.producao ?? 0), i.pedida - resolvidas(i)));
-  if (cabe > 0 && cabe === i.producao) return i;
+export function comProducaoNoTeto(i: ItemDaSeparacao, porConferencia = false): ItemDaSeparacao {
+  const antes = Math.max(0, Math.floor(i.producao ?? 0));
+  const cabe = Math.max(0, Math.min(antes, i.pedida - resolvidas(i)));
+  // A PRONTA ACOMPANHA (RN-117): a peça que saiu da produção porque foi
+  // CONFERIDA (bipe ou mão) é a que estava pronta — sai dela primeiro. Saindo
+  // por outro motivo (falta, quantidade diminuída) quem sai é a que ainda
+  // não ficou pronta; a pronta só é cortada no que não cabe mais.
+  const eraPronta = Math.max(0, Math.floor(i.pronta ?? 0));
+  const pronta = Math.max(0, Math.min(cabe, eraPronta - (porConferencia ? antes - cabe : 0)));
+  if (cabe > 0 && cabe === i.producao && pronta === (i.pronta ?? 0) && (pronta > 0 || !("pronta" in i || "prontaEm" in i))) return i;
   // sem nada na produção o campo SOME (e a data com ele): linha limpa é
   // igual à de antes do recurso existir
-  const { producao: _antes, producaoEm, ...resto } = i;
+  const { producao: _antes, producaoEm, pronta: _pronta, prontaEm, ...resto } = i;
   void _antes;
-  if (cabe <= 0) return "producao" in i || "producaoEm" in i ? resto : i;
-  return { ...resto, producao: cabe, ...(producaoEm ? { producaoEm } : {}) };
+  void _pronta;
+  if (cabe <= 0) return "producao" in i || "producaoEm" in i || "pronta" in i || "prontaEm" in i ? resto : i;
+  return {
+    ...resto,
+    producao: cabe,
+    ...(producaoEm ? { producaoEm } : {}),
+    ...(pronta > 0 ? { pronta, ...(prontaEm ? { prontaEm } : {}) } : {}),
+  };
+}
+
+/** Peças da linha que estão na produção e AINDA NÃO ficaram prontas (RN-117). */
+export function aindaNaProducao(i: ItemDaSeparacao): number {
+  return Math.max(0, (i.producao ?? 0) - (i.pronta ?? 0));
 }
 
 /** Peças da linha que ainda não têm destino NENHUM: nem conferidas, nem em falta, nem na produção. */
@@ -142,7 +168,7 @@ export function avaliarBipe(itens: ItemDaSeparacao[], entrada: string): Resultad
       frase: `${[item.rotulo, item.detalhe].filter(Boolean).join(" ")} já está completa (${item.pedida}). Peça a mais.`,
     };
   }
-  const novo = comProducaoNoTeto({ ...item, bipada: item.bipada + 1 });
+  const novo = comProducaoNoTeto({ ...item, bipada: item.bipada + 1 }, true);
   return { aceito: true, indice, item: novo, completa: resolvidas(novo) >= novo.pedida };
 }
 
@@ -158,10 +184,12 @@ export function resumoDaSeparacao(itens: ItemDaSeparacao[]) {
   const faltas = itens.reduce((s, i) => s + i.falta, 0);
   const naMao = itens.reduce((s, i) => s + (i.naMao ?? 0), 0);
   const producao = itens.reduce((s, i) => s + (i.producao ?? 0), 0);
+  /** das que estão na produção, quantas já ficaram prontas e esperam a conferência (RN-117) */
+  const prontas = itens.reduce((s, i) => s + (i.pronta ?? 0), 0);
   const faltamBipar = pedidas - bipadas - naMao - faltas;
-  /** só falta a produção entregar: nada mais para separar agora */
-  const soFaltaProducao = producao > 0 && faltamBipar === producao;
-  return { pedidas, bipadas, naMao, faltas, producao, faltamBipar, soFaltaProducao, completa: faltamBipar <= 0 };
+  /** só falta a produção entregar: nada mais para separar agora (peça pronta É trabalho para agora) */
+  const soFaltaProducao = producao > 0 && faltamBipar === producao && prontas === 0;
+  return { pedidas, bipadas, naMao, faltas, producao, prontas, faltamBipar, soFaltaProducao, completa: faltamBipar <= 0 };
 }
 
 /**
@@ -200,6 +228,7 @@ export function mesclarComGravado(doPedido: ItemDaSeparacao[], gravados: ItemDaS
       naMao,
       falta,
       ...(g.producao ? { producao: g.producao, ...(g.producaoEm ? { producaoEm: g.producaoEm } : {}) } : {}),
+      ...(g.producao && g.pronta ? { pronta: g.pronta, ...(g.prontaEm ? { prontaEm: g.prontaEm } : {}) } : {}),
     });
   });
 }
@@ -230,19 +259,59 @@ export function passarParaProducao(itens: ItemDaSeparacao[], variantId: string, 
   });
 }
 
-export type PecaParaProducao = { variantId: string; rotulo: string; detalhe: string; quantidade: number; desde: string | null };
+/**
+ * MARCAR COMO PRONTA (RN-117, pedido do dono em 11/12/2026: "depois que são
+ * produzidos, teria que ter uma forma de informar que foi feito e voltar
+ * para separação"): a expedição avisa que a peça deste pedido voltou da
+ * produção. Vale para TUDO que a linha tem lá (pedido por pedido, decisão
+ * do dono); desmarcar zera. É só o aviso: a linha continua aberta e fecha
+ * no bipe ou na conferência — "pronta" que fechasse a linha deixaria o
+ * pedido concluir sem ninguém ter posto a peça na caixa.
+ */
+export function marcarPronta(itens: ItemDaSeparacao[], variantId: string, pronta: boolean): ItemDaSeparacao[] {
+  return itens.map((i) => {
+    if (i.variantId !== variantId) return i;
+    const { prontaEm: _em, ...resto } = i;
+    void _em;
+    // a data é de quando ficou pronta: desmarcar a apaga, marcar de novo é o servidor quem carimba
+    return comProducaoNoTeto({ ...resto, pronta: pronta ? (i.producao ?? 0) : 0, ...(pronta && i.prontaEm ? { prontaEm: i.prontaEm } : {}) });
+  });
+}
+
+export type PecaParaProducao = {
+  variantId: string;
+  rotulo: string;
+  detalhe: string;
+  quantidade: number;
+  desde: string | null;
+  /** quantas dessas já ficaram prontas e esperam a conferência no pedido (RN-117) */
+  pronta: number;
+};
 
 /**
  * O QUE UM PEDIDO TEM NA PRODUÇÃO (RN-116), para a fila e para a folha:
  * as peças, o total e se SÓ FALTA ELA (tudo o mais já tem destino — o
  * pedido não tem o que separar agora, só esperar). Nulo sem nada lá.
  */
-export function producaoDoPedido(itens: ItemDaSeparacao[]): { pecas: PecaParaProducao[]; total: number; soFaltaEla: boolean } | null {
+export function producaoDoPedido(
+  itens: ItemDaSeparacao[]
+): { pecas: PecaParaProducao[]; total: number; prontas: number; nadaParaSeparar: boolean; soFaltaEla: boolean } | null {
   const pecas = itens
     .filter((i) => (i.producao ?? 0) > 0)
-    .map((i) => ({ variantId: i.variantId, rotulo: i.rotulo, detalhe: i.detalhe, quantidade: i.producao ?? 0, desde: i.producaoEm ?? null }));
+    .map((i) => ({
+      variantId: i.variantId,
+      rotulo: i.rotulo,
+      detalhe: i.detalhe,
+      quantidade: i.producao ?? 0,
+      desde: i.producaoEm ?? null,
+      pronta: Math.min(i.producao ?? 0, i.pronta ?? 0),
+    }));
   if (pecas.length === 0) return null;
-  return { pecas, total: pecas.reduce((s, p) => s + p.quantidade, 0), soFaltaEla: itens.every((i) => semDestino(i) === 0) };
+  const prontas = pecas.reduce((s, p) => s + p.pronta, 0);
+  // tudo o mais já tem destino: fora a produção, não há peça para separar
+  const nadaParaSeparar = itens.every((i) => semDestino(i) === 0);
+  // com peça PRONTA o pedido tem o que fazer agora (conferir): não é "só esperar" (RN-117)
+  return { pecas, total: pecas.reduce((s, p) => s + p.quantidade, 0), prontas, nadaParaSeparar, soFaltaEla: prontas === 0 && nadaParaSeparar };
 }
 
 /**
@@ -276,7 +345,7 @@ export function definirNaMao(itens: ItemDaSeparacao[], variantId: string, quanti
     if (i.variantId !== variantId) return i;
     const teto = Math.max(0, i.pedida - i.bipada - i.falta);
     const n = Number.isFinite(quantidade) ? Math.floor(quantidade) : 0;
-    return comProducaoNoTeto({ ...i, naMao: Math.max(0, Math.min(teto, n)) });
+    return comProducaoNoTeto({ ...i, naMao: Math.max(0, Math.min(teto, n)) }, true);
   });
 }
 
@@ -311,7 +380,16 @@ export function lerItensDaSeparacao(json: string | null | undefined): ItemDaSepa
         falta: typeof o.falta === "number" ? Math.max(0, Math.floor(o.falta)) : 0,
         naMao: typeof o.naMao === "number" ? Math.max(0, Math.floor(o.naMao)) : 0,
         ...(typeof o.producao === "number" && o.producao > 0
-          ? { producao: Math.floor(o.producao), ...(typeof o.producaoEm === "string" ? { producaoEm: o.producaoEm.slice(0, 40) } : {}) }
+          ? {
+              producao: Math.floor(o.producao),
+              ...(typeof o.producaoEm === "string" ? { producaoEm: o.producaoEm.slice(0, 40) } : {}),
+              ...(typeof o.pronta === "number" && o.pronta > 0
+                ? {
+                    pronta: Math.min(Math.floor(o.producao), Math.floor(o.pronta)),
+                    ...(typeof o.prontaEm === "string" ? { prontaEm: o.prontaEm.slice(0, 40) } : {}),
+                  }
+                : {}),
+            }
           : {}),
       });
     }

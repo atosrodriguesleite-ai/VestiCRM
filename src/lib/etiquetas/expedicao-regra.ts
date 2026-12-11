@@ -232,7 +232,7 @@ export type LinhaParaVisao = {
   saiu: boolean;
   previsaoEnvio: string | null;
   /** RN-116 — peças passadas para a produção: quantas, e se só falta ela */
-  producao?: { total: number; soFaltaEla: boolean } | null;
+  producao?: { total: number; soFaltaEla: boolean; prontas?: number } | null;
 };
 
 export function pertenceAVisao(l: LinhaParaVisao, visao: Visao, agora: Date = new Date()): boolean {
@@ -266,20 +266,37 @@ export function contarVisoes(linhas: LinhaParaVisao[], agora: Date = new Date())
 /**
  * AS PEÇAS QUE A PRODUÇÃO PRECISA FAZER, somadas (RN-116): a mesma peça em
  * três pedidos é UMA linha com o total e os pedidos a que pertence — é o que
- * a confecção lê. A folha impressa usa a mesma função.
+ * a confecção lê. A folha impressa e a TV usam a mesma função.
+ *
+ * `quantidade` é o que AINDA FALTA fazer; a que já ficou pronta (RN-117)
+ * sai dessa conta e vai em `prontas` — a confecção não refaz o que entregou.
+ * A peça só com prontas continua na lista (é onde a expedição desfaz o aviso).
  */
+export type PedidoDaPeca = { id: string; numero: string; cliente: string; quantidade: number; pronta: number };
+export type PecaSomada = {
+  chave: string;
+  rotulo: string;
+  detalhe: string;
+  /** ainda por fazer */
+  quantidade: number;
+  /** prontas, esperando a conferência no pedido */
+  prontas: number;
+  pedidos: PedidoDaPeca[];
+};
 export function somarParaProducao(linhas: {
     id: string;
     numero: string;
     cliente: string;
-    producao: { pecas: { variantId: string; rotulo: string; detalhe: string; quantidade: number }[] } | null;
-  }[]) {
-  const porPeca = new Map<string, { chave: string; rotulo: string; detalhe: string; quantidade: number; pedidos: { id: string; numero: string; cliente: string; quantidade: number }[] }>();
+    producao: { pecas: { variantId: string; rotulo: string; detalhe: string; quantidade: number; pronta?: number }[] } | null;
+  }[]): PecaSomada[] {
+  const porPeca = new Map<string, PecaSomada>();
   for (const l of linhas) {
     for (const p of l.producao?.pecas ?? []) {
-      const atual = porPeca.get(p.variantId) ?? { chave: p.variantId, rotulo: p.rotulo, detalhe: p.detalhe, quantidade: 0, pedidos: [] };
-      atual.quantidade += p.quantidade;
-      atual.pedidos.push({ id: l.id, numero: l.numero, cliente: l.cliente, quantidade: p.quantidade });
+      const atual = porPeca.get(p.variantId) ?? { chave: p.variantId, rotulo: p.rotulo, detalhe: p.detalhe, quantidade: 0, prontas: 0, pedidos: [] };
+      const pronta = Math.max(0, Math.min(p.quantidade, p.pronta ?? 0));
+      atual.quantidade += p.quantidade - pronta;
+      atual.prontas += pronta;
+      atual.pedidos.push({ id: l.id, numero: l.numero, cliente: l.cliente, quantidade: p.quantidade, pronta });
       porPeca.set(p.variantId, atual);
     }
   }

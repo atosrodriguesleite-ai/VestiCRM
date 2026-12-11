@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -11,12 +11,14 @@ import {
   Clock,
   Info,
   MapPin,
+  MonitorPlay,
   PackageCheck,
   Printer,
   Scissors,
   ScanBarcode,
   Search,
   Send,
+  Undo2,
   User,
   X,
 } from "lucide-react";
@@ -37,6 +39,8 @@ import {
 } from "@/lib/etiquetas/expedicao-regra";
 import { ID_DAS_SUGESTOES, PlanoDeEnvio, type Plano } from "./plano-de-envio";
 import { PapeisDoEnvio, type Papeis } from "./papeis-do-envio";
+import { ModoTvDaProducao } from "./modo-tv-producao";
+import { deveAbrirTv } from "@/lib/envios/tv-regra";
 
 export type LinhaDaFila = {
   id: string;
@@ -57,8 +61,30 @@ export type LinhaDaFila = {
   naLoja: boolean;
   saiu: boolean;
   /** RN-116 — peças deste pedido passadas para a produção */
-  producao: { pecas: { variantId: string; rotulo: string; detalhe: string; quantidade: number; desde: string | null }[]; total: number; soFaltaEla: boolean } | null;
+  producao: {
+    pecas: { variantId: string; rotulo: string; detalhe: string; quantidade: number; desde: string | null; pronta: number }[];
+    total: number;
+    /** RN-117 — quantas já voltaram prontas e esperam a conferência */
+    prontas: number;
+    nadaParaSeparar: boolean;
+    soFaltaEla: boolean;
+  } | null;
 };
+
+/**
+ * O "pronta" marcado nesta tela vale na hora (RN-117), pela MESMA conta do
+ * servidor: a pronta é tudo que a linha tem na produção, e o pedido com peça
+ * pronta deixa de ser "só esperar".
+ */
+function comProntas(l: LinhaDaFila, marcadas: Record<string, boolean>): LinhaDaFila {
+  if (!l.producao || !l.producao.pecas.some((p) => `${l.id}|${p.variantId}` in marcadas)) return l;
+  const pecas = l.producao.pecas.map((p) => {
+    const m = marcadas[`${l.id}|${p.variantId}`];
+    return m === undefined ? p : { ...p, pronta: m ? p.quantidade : 0 };
+  });
+  const prontas = pecas.reduce((t, p) => t + p.pronta, 0);
+  return { ...l, producao: { ...l.producao, pecas, prontas, soFaltaEla: prontas === 0 && l.producao.nadaParaSeparar } };
+}
 
 /** A cor da espera (RN-115): 2 dias úteis pago e parado é atenção; 3 ou mais, alerta. */
 const COR_DA_ESPERA = {
@@ -139,6 +165,58 @@ export function SeparacaoView({
     // descartá-la, abrir um pedido e voltar mostrava "Definir…" de novo
     router.refresh();
   };
+  // MODO TV DA PRODUÇÃO (RN-117): abre pelo botão ou por `?tv=1` (o endereço salvo na TV da parede)
+  const [tv, setTv] = useState(false);
+  useEffect(() => {
+    if (deveAbrirTv(window.location.search)) setTv(true);
+  }, []);
+  // RN-117 — "pronta" marcado aqui: vale na hora; o servidor confirma e a fila é pedida de novo
+  const [marcadas, setMarcadas] = useState<Record<string, boolean>>({});
+  // cada linha trava pelo PRÓPRIO pedido em voo: uma chave só deixava "Pronta" e "desfazer" da mesma
+  // peça viajarem juntos, e quem chegasse por último decidia (achado da revisão)
+  const [emVoo, setEmVoo] = useState<ReadonlySet<string>>(new Set());
+  const [erroDaPronta, setErroDaPronta] = useState("");
+  // a fila que chega do servidor já traz o que foi marcado: o palpite da tela sai
+  // (menos o que ainda está em voo: uma fila pedida ANTES do toque chegaria com o estado velho)
+  const emVooAgora = useRef(emVoo);
+  emVooAgora.current = emVoo;
+  useEffect(() => {
+    setMarcadas((m) => Object.fromEntries(Object.entries(m).filter(([k]) => emVooAgora.current.has(k))));
+  }, [aSeparar, separados]);
+  async function marcarPronta(orderId: string, variantId: string, pronta: boolean) {
+    const chave = `${orderId}|${variantId}`;
+    if (emVoo.has(chave)) return;
+    setErroDaPronta("");
+    setEmVoo((v) => new Set(v).add(chave));
+    setMarcadas((m) => ({ ...m, [chave]: pronta }));
+    const desfazer = (frase: string) => {
+      setMarcadas((m) => {
+        const { [chave]: _fora, ...resto } = m;
+        void _fora;
+        return resto;
+      });
+      setErroDaPronta(frase);
+    };
+    try {
+      const r = await fetch(`/api/etiquetas/separacao/${orderId}/pronta`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ variantId, pronta }),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => null);
+        desfazer(r.status === 401 ? "Sua sessão venceu. Entre de novo em outra aba e tente outra vez." : d?.error ?? "Não deu para registrar. Tente de novo.");
+      }
+    } catch {
+      desfazer("Sem conexão: não deu para registrar. Tente de novo.");
+    }
+    setEmVoo((v) => {
+      const resto = new Set(v);
+      resto.delete(chave);
+      return resto;
+    });
+    router.refresh();
+  }
   // VOLTAR DO PEDIDO MOSTRA A FILA DE AGORA (relato do dono, 11/12/2026: "só
   // depois que aperto F5 atualiza"): o navegador guarda a tela por 2 minutos,
   // e quem separou um pedido e voltou via a fila de antes. Ao abrir (e ao
@@ -181,11 +259,11 @@ export function SeparacaoView({
     // e outra chega nas DUAS. Vale a linha já separada (a mais nova), uma vez
     const vistos = new Set(separados.map((l) => l.id));
     return [...aSeparar.filter((l) => !vistos.has(l.id)), ...separados].map((l) => ({
-      ...l,
+      ...comProntas(l, marcadas),
       previsaoEnvio: planoDe(l).previsao,
       transportadora: planoDe(l).transportadora,
     }));
-  }, [aSeparar, separados, planos]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [aSeparar, separados, planos, marcadas]); // eslint-disable-line react-hooks/exhaustive-deps
   const contagem = useMemo(() => contarVisoes(todas, quando), [todas, agora]); // eslint-disable-line react-hooks/exhaustive-deps
   const busca = q.trim();
   const lista = useMemo(() => {
@@ -205,9 +283,11 @@ export function SeparacaoView({
   // RN-116 — o que a produção precisa fazer, somado por peça (de TODOS os pedidos, sem a busca)
   const paraProducao = useMemo(() => somarParaProducao(todas.filter((l) => pertenceAVisao(l, "producao", quando))), [todas, agora]); // eslint-disable-line react-hooks/exhaustive-deps
   const pecasNaProducao = paraProducao.reduce((s, p) => s + p.quantidade, 0);
+  const pecasProntas = paraProducao.reduce((s, p) => s + p.prontas, 0);
 
   return (
     <div className="space-y-5">
+      {tv && <ModoTvDaProducao aoFechar={() => setTv(false)} />}
       {/* O RESUMO É O FILTRO: cada cartão diz quantos e abre a lista dele */}
       <div role="tablist" aria-label="O que mostrar" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {CARTOES.map((c) => {
@@ -310,36 +390,110 @@ export function SeparacaoView({
           </span>
         </div>
         {/* RN-116 — O QUE PRODUZIR, somado por peça, com os pedidos de cada uma */}
-        {visao === "producao" && paraProducao.length > 0 && (
+        {visao === "producao" && (
           <div className="mb-3 rounded-2xl border border-violet-200 bg-violet-50/60 px-4 py-3.5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <h3 className="text-sm font-semibold text-violet-900 inline-flex items-center gap-1.5">
                 <Scissors className="size-4" /> O que produzir: {pecasNaProducao} peça{pecasNaProducao === 1 ? "" : "s"}
+                {pecasProntas > 0 && (
+                  <span className="font-medium text-emerald-700">
+                    · {pecasProntas} pronta{pecasProntas === 1 ? "" : "s"}, falta conferir
+                  </span>
+                )}
               </h3>
-              <a
-                href="/folha-de-producao"
-                target="_blank"
-                rel="noopener"
-                className="inline-flex items-center gap-1.5 rounded-full bg-violet-700 hover:bg-violet-800 text-white text-xs font-medium px-3.5 py-2 transition active:scale-[0.98]"
-              >
-                <Printer className="size-3.5" /> Imprimir lista para a produção
-              </a>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setTv(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gray-900 hover:bg-gray-800 text-white text-xs font-medium px-3.5 py-2 transition active:scale-[0.98]"
+                >
+                  <MonitorPlay className="size-3.5" /> Modo TV da produção
+                </button>
+                {paraProducao.length > 0 && (
+                  <a
+                    href="/folha-de-producao"
+                    target="_blank"
+                    rel="noopener"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-700 hover:bg-violet-800 text-white text-xs font-medium px-3.5 py-2 transition active:scale-[0.98]"
+                  >
+                    <Printer className="size-3.5" /> Imprimir lista para a produção
+                  </a>
+                )}
+              </div>
             </div>
+            {paraProducao.length === 0 ? (
+              <p className="mt-2 text-xs text-violet-900/80">
+                Nada para produzir agora. A TV da produção pode ficar aberta: ela se atualiza sozinha quando uma peça entrar na lista.
+              </p>
+            ) : (
+              <p className="mt-1.5 text-xs text-violet-900/80">
+                A peça voltou da produção? Toque em <b>Pronta</b> no pedido dela: o pedido volta para &ldquo;A separar&rdquo; e a peça sai da TV.
+              </p>
+            )}
+            {erroDaPronta && (
+              <p role="alert" className="mt-2 text-xs font-medium text-rose-700">
+                {erroDaPronta}
+              </p>
+            )}
             <ul className="mt-2.5 divide-y divide-violet-200/70">
               {paraProducao.map((p) => (
-                <li key={p.chave} className="py-2 flex items-start gap-3">
-                  <span className="shrink-0 min-w-9 text-center rounded-lg bg-white border border-violet-200 text-violet-900 text-sm font-semibold tabular-nums px-1.5 py-0.5">{p.quantidade}×</span>
+                <li key={p.chave} className="py-2.5 flex items-start gap-3">
+                  <span
+                    className={`shrink-0 min-w-9 text-center rounded-lg border text-sm font-semibold tabular-nums px-1.5 py-0.5 ${
+                      p.quantidade > 0 ? "bg-white border-violet-200 text-violet-900" : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                    }`}
+                  >
+                    {p.quantidade > 0 ? `${p.quantidade}×` : "✓"}
+                  </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-slate-900">
                       {p.rotulo} {p.detalhe && <span className="font-normal text-slate-600">· {p.detalhe}</span>}
                     </div>
-                    <div className="text-xs text-gray-600 mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
-                      {p.pedidos.map((o) => (
-                        <Link key={o.id} href={`/separacao/${o.id}`} className="hover:underline text-violet-800">
-                          {o.numero} {o.cliente} ({o.quantidade})
-                        </Link>
-                      ))}
-                    </div>
+                    <ul className="mt-1 space-y-1">
+                      {p.pedidos.map((o) => {
+                        const chave = `${o.id}|${p.chave}`;
+                        // pronta só quando TUDO que o pedido tem na produção voltou; em parte, o botão continua
+                        const pronta = o.pronta >= o.quantidade;
+                        return (
+                          <li key={o.id} className="flex items-center gap-2 flex-wrap text-xs">
+                            <Link href={`/separacao/${o.id}`} className="hover:underline text-violet-800">
+                              {o.numero} {o.cliente} ({o.quantidade})
+                            </Link>
+                            {!pronta && o.pronta > 0 && (
+                              <span className="text-emerald-700 font-medium">
+                                {o.pronta} de {o.quantidade} já pronta{o.pronta === 1 ? "" : "s"}
+                              </span>
+                            )}
+                            {pronta ? (
+                              <>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 font-medium px-2 py-0.5">
+                                  <CheckCircle2 className="size-3" /> pronta — conferir no pedido
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={emVoo.has(chave)}
+                                  onClick={() => marcarPronta(o.id, p.chave, false)}
+                                  aria-label={`Desfazer pronta: ${p.rotulo} ${p.detalhe} do pedido ${o.numero}`}
+                                  className="inline-flex items-center gap-1 text-gray-500 hover:text-gray-800 disabled:opacity-50"
+                                >
+                                  <Undo2 className="size-3" /> desfazer
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={emVoo.has(chave)}
+                                onClick={() => marcarPronta(o.id, p.chave, true)}
+                                aria-label={`Marcar como pronta: ${p.rotulo} ${p.detalhe} do pedido ${o.numero}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-emerald-700 font-semibold px-2.5 py-1 transition active:scale-[0.97] disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="size-3.5" /> Pronta
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
                 </li>
               ))}
@@ -378,7 +532,9 @@ export function SeparacaoView({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-[15px] font-semibold tracking-tight tabular-nums text-slate-900">{l.numero}</span>
                           <span className="text-[15px] text-slate-800 truncate">{l.cliente}</span>
-                          {l.producao?.soFaltaEla ? (
+                          {(l.producao?.prontas ?? 0) > 0 ? (
+                            <span className="text-[11px] rounded-full bg-emerald-100 text-emerald-800 font-medium px-2 py-0.5">peça pronta — conferir</span>
+                          ) : l.producao?.soFaltaEla ? (
                             <span className="text-[11px] rounded-full bg-violet-50 text-violet-700 px-2 py-0.5">aguardando produção</span>
                           ) : separado && l.naLoja ? (
                             <span className="text-[11px] rounded-full bg-amber-50 text-amber-700 px-2 py-0.5">aguardando envio</span>
@@ -428,18 +584,35 @@ export function SeparacaoView({
                           className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-brand-50 hover:bg-brand-600 text-brand-700 hover:text-white text-xs font-semibold px-3.5 py-2 transition active:scale-[0.97]"
                         >
                           <ScanBarcode className="size-4" />
-                          {l.producao?.soFaltaEla ? "Chegou? Conferir" : "Separar"}
+                          {(l.producao?.prontas ?? 0) > 0 ? "Conferir a que chegou" : l.producao?.soFaltaEla ? "Chegou? Conferir" : "Separar"}
                         </Link>
                       )}
                     </div>
                     {/* RN-116 — as peças deste pedido que estão na produção, sempre à vista */}
-                    {l.producao && (
+                    {l.producao && l.producao.total > l.producao.prontas && (
                       <div className="mt-2.5 rounded-xl bg-violet-50 text-violet-900 text-xs px-3 py-2 flex items-start gap-2">
                         <Scissors className="size-3.5 mt-0.5 shrink-0" />
                         <span>
-                          <b>Na produção ({l.producao.total}):</b>{" "}
-                          {l.producao.pecas.map((p) => `${p.quantidade}× ${[p.rotulo, p.detalhe].filter(Boolean).join(" · ")}`).join("; ")}
-                          {l.producao.soFaltaEla ? " — só falta ela para concluir." : " — ainda há outras peças para separar."}
+                          <b>Na produção ({l.producao.total - l.producao.prontas}):</b>{" "}
+                          {l.producao.pecas
+                            .filter((p) => p.quantidade > p.pronta)
+                            .map((p) => `${p.quantidade - p.pronta}× ${[p.rotulo, p.detalhe].filter(Boolean).join(" · ")}`)
+                            .join("; ")}
+                          {l.producao.soFaltaEla ? " — só falta ela para concluir." : l.producao.nadaParaSeparar ? "" : " — ainda há outras peças para separar."}
+                        </span>
+                      </div>
+                    )}
+                    {/* RN-117 — a peça que já voltou pronta: falta conferir no pedido */}
+                    {l.producao && l.producao.prontas > 0 && (
+                      <div className="mt-2.5 rounded-xl bg-emerald-50 text-emerald-900 text-xs px-3 py-2 flex items-start gap-2">
+                        <CheckCircle2 className="size-3.5 mt-0.5 shrink-0" />
+                        <span>
+                          <b>Voltou da produção ({l.producao.prontas}):</b>{" "}
+                          {l.producao.pecas
+                            .filter((p) => p.pronta > 0)
+                            .map((p) => `${p.pronta}× ${[p.rotulo, p.detalhe].filter(Boolean).join(" · ")}`)
+                            .join("; ")}{" "}
+                          — abra o pedido e confira para concluir.
                         </span>
                       </div>
                     )}

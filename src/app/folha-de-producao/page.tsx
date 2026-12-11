@@ -29,8 +29,11 @@ export default async function FolhaDeProducaoPage() {
     db.company.findUnique({ where: { id: user.companyId }, select: { name: true } }),
   ]);
   const comProducao = pedidos.filter((p) => p.producao);
-  const porPeca = somarParaProducao(comProducao);
+  // a peça que já voltou pronta (RN-117) não entra no "o que fazer": a confecção não refaz o que entregou
+  const porPeca = somarParaProducao(comProducao).filter((p) => p.quantidade > 0);
   const total = porPeca.reduce((s, p) => s + p.quantidade, 0);
+  // "esperando" a confecção é só o pedido com peça AINDA por fazer (o que só tem peça pronta espera a conferência)
+  const esperando = comProducao.filter((p) => p.producao!.total > p.producao!.prontas).length;
   const emitidaEm = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(agora);
   const th = "border border-gray-700 px-1.5 py-1 text-left text-[9px] font-bold uppercase";
   const td = "border border-gray-700 px-1.5 py-1.5 text-[11px] align-top";
@@ -53,8 +56,8 @@ export default async function FolhaDeProducaoPage() {
           <span className="text-[11px] text-gray-600">emitida em {emitidaEm}</span>
         </div>
         <p className="text-[11px] text-gray-600">
-          Peças de pedidos pagos que não tinha no estoque · {total} {total === 1 ? "peça" : "peças"} · {comProducao.length}{" "}
-          {comProducao.length === 1 ? "pedido esperando" : "pedidos esperando"}
+          Peças de pedidos pagos que não tinha no estoque · {total} {total === 1 ? "peça" : "peças"} · {esperando}{" "}
+          {esperando === 1 ? "pedido esperando" : "pedidos esperando"}
           {cortada && <b> · ATENÇÃO: a lista olhou só os {pedidos.length} pedidos mais antigos</b>}
         </p>
       </header>
@@ -80,7 +83,7 @@ export default async function FolhaDeProducaoPage() {
                   <td className={`${td} font-bold`}>{p.rotulo}</td>
                   <td className={td}>{p.detalhe}</td>
                   <td className={`${td} text-right text-sm font-bold`}>{p.quantidade}</td>
-                  <td className={td}>{p.pedidos.map((o) => `${o.numero} (${o.quantidade})`).join(", ")}</td>
+                  <td className={td}>{p.pedidos.filter((o) => o.quantidade > o.pronta).map((o) => `${o.numero} (${o.quantidade - o.pronta})`).join(", ")}</td>
                   <td className={td}></td>
                 </tr>
               ))}
@@ -111,10 +114,11 @@ export default async function FolhaDeProducaoPage() {
                     {p.producao!.pecas.map((x) => (
                       <span key={x.variantId} className="block">
                         {x.quantidade}× {[x.rotulo, x.detalhe].filter(Boolean).join(" · ")}
+                        {x.pronta > 0 && <b> — {x.pronta === x.quantidade ? "já pronta" : `${x.pronta} já pronta${x.pronta === 1 ? "" : "s"}`}, falta conferir</b>}
                       </span>
                     ))}
                   </td>
-                  <td className={td}>{p.producao!.soFaltaEla ? "já conferido" : "ainda separando"}</td>
+                  <td className={td}>{p.producao!.nadaParaSeparar ? "já conferido" : "ainda separando"}</td>
                 </tr>
               ))}
             </tbody>

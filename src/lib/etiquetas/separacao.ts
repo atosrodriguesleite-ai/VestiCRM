@@ -14,6 +14,7 @@ import {
   conciliarContagens,
   declararFalta,
   marcarNaMao,
+  marcarPronta,
   definirNaMao,
   lerItensDaSeparacao,
   mesclarComGravado,
@@ -69,7 +70,7 @@ export type PedidoNaFila = {
    * RN-116 — peças deste pedido PASSADAS PARA A PRODUÇÃO (da separação em
    * andamento): quais, quantas e se só falta ela chegar. Nulo sem nada lá.
    */
-  producao: { pecas: PecaParaProducao[]; total: number; soFaltaEla: boolean } | null;
+  producao: { pecas: PecaParaProducao[]; total: number; prontas: number; nadaParaSeparar: boolean; soFaltaEla: boolean } | null;
 };
 
 /** Teto da fila: acima disso a tela DIZ que cortou (nunca esconde em silêncio). */
@@ -525,6 +526,96 @@ export async function registrarProducao(
     }
     return { ok: true, item };
   });
+}
+
+/**
+ * MARCAR COMO PRONTA (RN-117): a peça deste pedido voltou da produção. Quem
+ * marca é a expedição, pedido por pedido, na lista "O que produzir" — a
+ * produção só olha a TV. Pela MESMA fila por pedido do bipe, com o pedido
+ * ainda na loja; vale para tudo que a linha tem na produção e desmarcar
+ * zera. NÃO fecha a linha (a conferência é que fecha) e NÃO assume a
+ * separação: quem avisa que chegou não é, por isso, quem está separando.
+ * O que mudou vai para o histórico do pedido, na mesma transação.
+ */
+export async function registrarPronta(
+  user: SessionUser,
+  orderId: string,
+  variantId: string,
+  pronta: boolean
+): Promise<{ ok: true; item: ItemDaSeparacao } | RecusaDaSeparacao> {
+  const pedido = await db.order.findFirst({ where: { ...orderScope(user), id: orderId }, select: { id: true } });
+  if (!pedido) return { erro: "Pedido não encontrado." };
+  return db.$transaction(async (tx) => {
+    await travarPedido(tx, orderId);
+    const aberta = await separacaoAberta(tx, user, orderId, undefined);
+    if ("erro" in aberta) return aberta;
+    const antes = aberta.itens.find((i) => i.variantId === variantId);
+    if (!antes) return { erro: "Essa peça não está no pedido." };
+    if (!aberta.ativa || (antes.producao ?? 0) === 0) {
+      return { erro: "Essa peça não está mais na produção deste pedido (já foi conferida ou tirada de lá). Atualize a tela." };
+    }
+    let itens = marcarPronta(aberta.itens, variantId, pronta);
+    let item = itens.find((i) => i.variantId === variantId)!;
+    const era = antes.pronta ?? 0;
+    const ficou = item.pronta ?? 0;
+    if (ficou === era) return { ok: true, item };
+    if (ficou > 0) {
+      itens = itens.map((i) => (i.variantId === variantId ? { ...i, prontaEm: new Date().toISOString() } : i));
+      item = itens.find((i) => i.variantId === variantId)!;
+    }
+    await tx.separacao.update({ where: { id: aberta.ativa.id }, data: { itens: JSON.stringify(itens) } });
+    const nome = `${item.rotulo} ${item.detalhe}`.trim();
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        type: "SEPARACAO",
+        description:
+          ficou > 0
+            ? `${user.name} marcou como PRONTA: ${ficou}× ${nome} — voltou da produção; falta conferir no pedido`
+            : `${user.name} desfez o "pronta": ${era}× ${nome} — continua na produção`,
+        userId: user.id,
+      },
+    });
+    return { ok: true, item };
+  });
+}
+
+/**
+ * A PRODUÇÃO NA TV (RN-117): só o que a tela da parede mostra — as
+ * separações em andamento com peça na produção, dos pedidos que a pessoa
+ * enxerga (RN-007) e que ainda estão na loja. Porta leve: não lê a fila
+ * inteira, só quem tem a palavra "producao" no rascunho.
+ */
+export async function producaoParaATv(user: SessionUser) {
+  const linhas = await db.separacao.findMany({
+    where: {
+      companyId: user.companyId,
+      concluidaEm: null,
+      descartadaEm: null,
+      itens: { contains: '"producao":' },
+      order: { ...orderScope(user), status: { in: [...STATUS_NA_FILA] } },
+    },
+    select: {
+      itens: true,
+      order: {
+        select: { id: true, number: true, paidAt: true, previsaoEnvioEm: true, items: { select: { quantity: true, variantId: true } } },
+      },
+    },
+    orderBy: { iniciadaEm: "asc" },
+    // uma a mais que o teto: é como se sabe que cortou (a TV DIZ, nunca esconde em silêncio)
+    take: TETO_DA_FILA + 1,
+  });
+  const pedidos = linhas
+    .slice(0, TETO_DA_FILA)
+    .map((l) => ({
+      id: l.order.id,
+      numero: orderNumber(l.order.number),
+      pagoEm: l.order.paidAt?.toISOString() ?? null,
+      previsaoEnvio: diaDaPrevisao(l.order.previsaoEnvioEm),
+      producao: producaoDaLinha(l.order.items, l.itens),
+    }))
+    .filter((l) => l.producao);
+  return { pedidos, cortada: linhas.length > TETO_DA_FILA };
 }
 
 /**
