@@ -148,6 +148,20 @@ export function SepararView({ inicial, meuId }: { inicial: Estado; meuId: string
   const naMaoNoServidor = useRef(new Map(inicial.itens.map((i) => [i.variantId, i.naMao ?? 0])));
   /** pedidos de "na mão" ainda na fila, por linha */
   const emVoo = useRef(new Map<string, number>());
+  // SAIU DA TELA COM GRAVAÇÃO AINDA A CAMINHO (tocou e voltou para a fila na
+  // hora): a fila da Separação foi pedida antes de o servidor gravar e
+  // mostraria o número velho. Quando a gravação termina, a fila é pedida de novo.
+  useEffect(() => {
+    return () => {
+      const f = fila.current;
+      let pronta = false;
+      void f.then(() => { pronta = true; }, () => { pronta = true; });
+      setTimeout(() => {
+        if (!pronta) void f.then(() => router.refresh(), () => router.refresh());
+      }, 0);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [pendentes, setPendentes] = useState(0);
 
   const resumo = resumoDaSeparacao(itens);

@@ -139,6 +139,23 @@ export function SeparacaoView({
     // descartá-la, abrir um pedido e voltar mostrava "Definir…" de novo
     router.refresh();
   };
+  // VOLTAR DO PEDIDO MOSTRA A FILA DE AGORA (relato do dono, 11/12/2026: "só
+  // depois que aperto F5 atualiza"): o navegador guarda a tela por 2 minutos,
+  // e quem separou um pedido e voltou via a fila de antes. Ao abrir (e ao
+  // voltar para a aba, no máximo a cada 15 s) a fila é pedida de novo ao
+  // servidor; filtro, busca e visão escolhida ficam.
+  useEffect(() => {
+    let ultima = Date.now();
+    router.refresh();
+    const aoVoltar = () => {
+      if (document.visibilityState !== "visible" || Date.now() - ultima < 15_000) return;
+      ultima = Date.now();
+      router.refresh();
+    };
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => document.removeEventListener("visibilitychange", aoVoltar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // A TELA FICA ABERTA O DIA INTEIRO NA BANCADA: o relógio parte do servidor
   // (os dois lados desenham igual) e anda sozinho, senão "há 2 dias" e "Sai
   // hoje" ficavam congelados na hora em que a página abriu
