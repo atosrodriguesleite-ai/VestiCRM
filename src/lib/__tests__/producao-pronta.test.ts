@@ -30,6 +30,7 @@ import {
   paginaDaTv,
   chavesDeChegada,
   chegadasNaProducao,
+  paginarFila,
   dicasParaGanharTempo,
   nomeCurto,
   tempoNaLista,
@@ -201,7 +202,7 @@ describe("a TV da produção", () => {
   });
 
   it("sem nada a fazer o placar é zero, não quebra", () => {
-    expect(montarProducaoDaTv([], AGORA)).toEqual({ pecas: [], placar: { pecas: 0, modelos: 0, pedidos: 0, urgentes: 0, prontas: 0, maisAntigo: null } });
+    expect(montarProducaoDaTv([], AGORA)).toEqual({ pecas: [], fila: [], placar: { pecas: 0, modelos: 0, pedidos: 0, urgentes: 0, prontas: 0, maisAntigo: null } });
   });
 
   it("separa cor e tamanho do detalhe", () => {
@@ -250,6 +251,54 @@ describe("a TV da produção", () => {
     // todas sem data de entrada: o desempate é o nome, nunca um bloco por cor
     const { pecas } = montarProducaoDaTv(fila(), AGORA);
     expect(pecas.map((p) => p.chave)).toEqual(["alc-mar-g", "nad-pre-g", "qua-mar-p", "qua-mar-m", "qua-off-p"]);
+  });
+
+  it("a fila é POR PEDIDO, na ordem em que cada pedido chegou à produção, com as peças dele juntas", () => {
+    const base = fila();
+    // o #0490 chegou primeiro (uma peça dele às 9h); o #0493 às 10h; outra peça do #0490 só às 11h
+    base[0].producao!.pecas[0].desde = "2026-12-10T10:00:00.000Z";
+    base[0].producao!.pecas[1].desde = "2026-12-10T10:00:00.000Z";
+    base[1].producao!.pecas[0].desde = "2026-12-10T11:00:00.000Z";
+    base[1].producao!.pecas[1].desde = "2026-12-10T09:00:00.000Z";
+    base[1].producao!.pecas[2].desde = "2026-12-10T09:30:00.000Z";
+    const { fila: f } = montarProducaoDaTv(base, AGORA);
+    expect(f.map((g) => [g.numero, g.cliente, g.pecas, g.desde])).toEqual([
+      ["#0490", "Cliente 0490", 3, "2026-12-10T09:00:00.000Z"],
+      ["#0493", "Cliente 0493", 2, "2026-12-10T10:00:00.000Z"],
+    ]);
+    // dentro do pedido, a ordem em que as peças chegaram — a que chegou às 11h fica no bloco dele, por último
+    expect(f[0].linhas.map((l) => l.variantId)).toEqual(["qua-mar-m", "qua-mar-p", "qua-off-p"]);
+    expect(f[0].linhas[0]).toMatchObject({ chave: "qua-mar-m|#0490", modelo: "Regata Quadrada", cor: "Azul Marinho", tamanho: "M", quantidade: 1 });
+    // a MESMA peça em dois pedidos são duas linhas, uma em cada bloco (a lista somada segue sendo uma)
+    const dois = montarProducaoDaTv([...base, { ...base[0], id: "x", numero: "#0500", cliente: "Maria" }], AGORA);
+    expect(dois.fila.map((g) => g.linhas.length)).toEqual([3, 2, 2]);
+    expect(dois.pecas).toHaveLength(5);
+    // a peça já PRONTA não é linha; o pedido só com peça pronta não é bloco
+    base[0].producao!.pecas.forEach((k) => (k.pronta = k.quantidade));
+    expect(montarProducaoDaTv(base, AGORA).fila.map((g) => g.numero)).toEqual(["#0490"]);
+  });
+
+  it("as páginas da fila: o cabeçalho nunca fica sozinho no pé, e o pedido partido repete o cabeçalho com 'continua'", () => {
+    const { fila: f } = montarProducaoDaTv(fila(), AGORA);
+    // tudo cabe: 2 cabeçalhos (0,62 cada) + 5 linhas
+    expect(paginarFila(f, 7).map((pg) => pg.map((i) => i.tipo))).toEqual([["pedido", "linha", "linha", "linha", "pedido", "linha", "linha"]]);
+    // cabem 4: o segundo pedido (cabeçalho + 1 linha) não cabe no resto e vai inteiro para a página seguinte
+    const p4 = paginarFila(f, 4);
+    expect(p4.map((pg) => pg.map((i) => (i.tipo === "pedido" ? `P${i.posicao}${i.continua ? "c" : ""}` : "l")))).toEqual([
+      ["P1", "l", "l", "l"],
+      ["P2", "l", "l"],
+    ]);
+    // cabem 3: o primeiro pedido é partido e o cabeçalho volta com "continua"
+    const p3 = paginarFila(f, 3);
+    expect(p3.map((pg) => pg.map((i) => (i.tipo === "pedido" ? `P${i.posicao}${i.continua ? "c" : ""}` : "l")))).toEqual([
+      ["P1", "l", "l"],
+      ["P1c", "l"],
+      ["P2", "l", "l"],
+    ]);
+    // nenhuma linha se perde, e a capacidade miúda ainda mostra uma linha por página
+    expect(p3.flat().filter((i) => i.tipo === "linha")).toHaveLength(5);
+    expect(paginarFila(f, 0).every((pg) => pg.length === 2)).toBe(true);
+    expect(paginarFila([], 6)).toEqual([]);
   });
 
   it("para ganhar tempo: cor E modelo é a melhor, depois a mesma cor, depois o mesmo modelo — e nada repetido", () => {

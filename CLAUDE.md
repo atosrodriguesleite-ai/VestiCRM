@@ -4722,12 +4722,21 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   uma FILA NUMERADA em linhas**, chapada, sem degradê nem brilho — posição,
   quantas fazer, modelo, cor, pedido e o tamanho grande na ponta; a tarja da
   esquerda é a cor da peça; **nenhum texto da TV leva travessão**;
-  (b) **a ordem da fila é a de CHEGADA** (`ordenarPorChegada`, correção do
-  dono no mesmo dia: a primeira entrega agrupava a fila por cor e modelo, e
-  ele respondeu que *"a ordem da fila é por chegada; cor, modelo e tamanho é
-  apenas um campo de sugestão"*): a peça passada para a produção primeiro é
-  a primeira da lista; cor, modelo, tamanho e pressa NÃO reordenam (a pressa
-  da RN-115 aparece no selo da linha e no placar); (c) o painel **"Para ganhar tempo"**
+  (b) **a fila é POR PEDIDO, na ordem de CHEGADA** (`ordenarAFila` e
+  `paginarFila`; duas correções do dono no mesmo dia: a primeira entrega
+  agrupava por cor e modelo, e ele respondeu que *"a ordem da fila é por
+  chegada; cor, modelo e tamanho é apenas um campo de sugestão"*; depois,
+  com o print do celular: *"quando tem peças para o mesmo pedido, não seria
+  melhor agrupar? facilitaria atender aquele pedido em específico"*): cada
+  pedido é um BLOCO — o cabeçalho com a posição na fila, o número, a
+  cliente, quantas peças faltam e o selo de pressa, e as peças dele juntas
+  embaixo —, no lugar em que a PRIMEIRA peça dele chegou à produção; dentro
+  do bloco, a ordem em que as peças chegaram; cor, modelo, tamanho e pressa
+  NÃO reordenam (a pressa da RN-115 aparece no selo do pedido e no placar);
+  o bloco que não cabe na página continua na seguinte com o cabeçalho
+  repetido ("continua"), e o cabeçalho nunca fica sozinho no pé; a lista
+  SOMADA por peça segue existindo só para o placar, as dicas e o quadro "O
+  que produzir"; (c) o painel **"Para ganhar tempo"**
   (`dicasParaGanharTempo`, conta pura, sem IA), pela régua que o dono
   desenhou: mesma cor E modelo é a melhor sequência, depois a mesma cor,
   depois o mesmo modelo — só o que junta duas linhas ou mais, contando
@@ -4752,8 +4761,11 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   barra áudio sem toque, e a TV aberta pelo endereço salvo não teve toque);
   a TV vê a chegada na leitura seguinte (até 20 s depois); como a fila
   é por chegada, a peça com pressa pode estar no meio da lista (o selo
-  vermelho diz qual é); a mesma peça pedida por dois pedidos é UMA linha,
-  no lugar da chegada mais antiga; e o desenho foi conferido no navegador em tamanho de TV
+  vermelho diz qual é); a mesma peça pedida por dois pedidos são DUAS linhas
+  na TV, uma no bloco de cada pedido (a soma delas aparece só nas dicas e
+  no quadro "O que produzir" da Separação), e a peça que entra depois num
+  pedido antigo fica no bloco dele, lá em cima, não no fim da fila; no
+  celular o recado do rodapé quebra a linha em vez de cortar; e o desenho foi conferido no navegador em tamanho de TV
   e de celular, **não numa TV de verdade**. Guardado em
   `producao-pronta.test.ts` (a regra, as visões, a soma e a TV) e
   `modo-tv-producao.test.tsx` (a TV e o botão "Pronta" em jsdom), e provado

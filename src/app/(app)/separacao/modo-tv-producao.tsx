@@ -10,10 +10,13 @@ import {
   chegadasNaProducao,
   dicasParaGanharTempo,
   nomeCurto,
-  paginaDaTv,
+  paginarFila,
+  PESO_DO_CABECALHO,
   tempoNaLista,
   type Chegada,
+  type LinhaDoPedidoNaTv,
   type PecaDaTv,
+  type PedidoDaTv,
   type PlacarDaProducao,
 } from "@/lib/etiquetas/producao-tv-regra";
 import { textoDeAtualizado } from "@/lib/bi/hoje-regra";
@@ -31,14 +34,18 @@ import { textoDeAtualizado } from "@/lib/bi/hoje-regra";
  * ao aparelho para não apagar.
  *
  * Redesenho de 11/12/2026 (pedido do dono, com a referência dele): fila
- * NUMERADA em linhas, por ordem de chegada; o painel "Para ganhar tempo" (só
+ * NUMERADA POR PEDIDO (cada pedido é um bloco, com as peças dele juntas —
+ * quem costura fecha um pedido de cada vez), por ordem de chegada do pedido
+ * na produção; o painel "Para ganhar tempo" (só
  * sugestão: não mexe na ordem); o nome da cliente ao lado do
  * pedido; e, quando CHEGA pedido, um aviso cai do topo e a moldura da tela
  * muda de cor por alguns segundos. Chapado, sem brilho nem degradê.
  */
 
 type Peca = PecaDaTv & { hex: string | null };
-type Dados = { loja: string; agora: string; placar: PlacarDaProducao; pecas: Peca[]; cortada?: boolean };
+type LinhaDaFila = LinhaDoPedidoNaTv & { hex: string | null };
+type Pedido = Omit<PedidoDaTv, "linhas"> & { linhas: LinhaDaFila[] };
+type Dados = { loja: string; agora: string; placar: PlacarDaProducao; pecas: Peca[]; fila: Pedido[]; cortada?: boolean };
 
 const INTERVALO_MS = 20_000;
 const MS_POR_PAGINA = 12_000;
@@ -54,7 +61,7 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
   const [novas, setNovas] = useState<Record<string, number>>({});
   const [alerta, setAlerta] = useState<{ chegadas: Chegada[]; vez: number } | null>(null);
   const [pagina, setPagina] = useState(0);
-  const [cabe, setCabe] = useState({ colunas: 1, linhas: 6 });
+  const [cabe, setCabe] = useState(6);
   const raiz = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const vistas = useRef<string[] | null>(null);
@@ -74,7 +81,8 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
       const agora = Date.now();
       setNovas((m) => {
         const vivas = Object.fromEntries(Object.entries(m).filter(([, t]) => agora - t < MS_DE_NOVO));
-        for (const c of chegadas) for (const l of c.linhas) vivas[l.chave] = agora;
+        // a chave é a da linha da fila: a peça DAQUELE pedido
+        for (const c of chegadas) for (const l of c.linhas) vivas[`${l.chave}|${c.numero}`] = agora;
         return vivas;
       });
       if (chegadas.length > 0) setAlerta({ chegadas, vez: agora });
@@ -152,10 +160,8 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
     const medir = () => {
       const { width, height } = el.getBoundingClientRect();
       if (width === 0 || height === 0) return;
-      const colunas = width >= 1900 ? 2 : 1;
-      const alvo = Math.max(66, Math.min(124, window.innerHeight * 0.088));
-      const linhas = Math.max(1, Math.floor((height + 10) / (alvo + 10)));
-      setCabe((c) => (c.colunas === colunas && c.linhas === linhas ? c : { colunas, linhas }));
+      const alvo = Math.max(60, Math.min(112, window.innerHeight * 0.08));
+      setCabe(Math.max(2, Math.floor((height + 8) / (alvo + 8))));
     };
     medir();
     const o = new ResizeObserver(medir);
@@ -165,8 +171,13 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
 
   const pecas = dados?.pecas ?? [];
   const dicas = useMemo(() => dicasParaGanharTempo(pecas), [pecas]);
-  const porPagina = cabe.colunas * cabe.linhas;
-  const { paginas, pagina: atual, fatia } = useMemo(() => paginaDaTv(pecas, porPagina, pagina), [pecas, porPagina, pagina]);
+  const fila = dados?.fila ?? [];
+  // um bloco por pedido; o que não cabe vira outra página (o pedido partido repete o cabeçalho)
+  const paginasDaFila = useMemo(() => paginarFila(fila, cabe), [fila, cabe]);
+  const paginas = Math.max(1, paginasDaFila.length);
+  const atual = ((pagina % paginas) + paginas) % paginas;
+  const itens = paginasDaFila[atual] ?? [];
+  const sobra = cabe - itens.reduce((n, i) => n + (i.tipo === "pedido" ? PESO_DO_CABECALHO : 1), 0);
   useEffect(() => {
     if (paginas <= 1) return;
     const t = setInterval(() => {
@@ -262,7 +273,7 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
         <Numero rotulo="prontas" valor={placar?.prontas} cor="var(--ptv-ok)" apagado={!placar?.prontas} />
       </div>
 
-      {/* ---- a fila (por ordem de chegada) e o painel "Para ganhar tempo" ---- */}
+      {/* ---- a fila (por pedido, na ordem de chegada) e o painel "Para ganhar tempo" ---- */}
       <div className="flex min-h-0 flex-1 gap-[1.4vw] px-[2vw] py-[1.8vh]">
         <div ref={area} className="min-h-0 min-w-0 flex-1">
           {!dados ? (
@@ -280,14 +291,16 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
               </div>
             </div>
           ) : (
-            <ol
-              key={atual}
-              className="grid h-full grid-flow-col gap-x-[1.2vw] gap-y-[10px]"
-              style={{ gridTemplateColumns: `repeat(${cabe.colunas}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${cabe.linhas}, minmax(0, 1fr))` }}
-            >
-              {fatia.map((p, i) => (
-                <Linha key={p.chave} peca={p} posicao={atual * porPagina + i + 1} novo={p.chave in novas} ordem={i} agora={agoraDaTela} />
-              ))}
+            <ol key={atual} className="flex h-full flex-col gap-[8px]">
+              {itens.map((item, i) =>
+                item.tipo === "pedido" ? (
+                  <Cabecalho key={`p${item.pedido.id}`} pedido={item.pedido} posicao={item.posicao} continua={item.continua} ordem={i} agora={agoraDaTela} />
+                ) : (
+                  <Linha key={item.linha.chave} linha={item.linha as LinhaDaFila} pedido={item.pedido} novo={item.linha.chave in novas} ordem={i} />
+                )
+              )}
+              {/* a página que não enche não estica as linhas: o resto fica vazio */}
+              {sobra > 0.05 && <li aria-hidden style={{ flex: `${sobra} 1 0` }} />}
             </ol>
           )}
         </div>
@@ -312,15 +325,16 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
               ))
             )}
             <p className="mt-auto text-[clamp(0.62rem,0.78vw,0.95rem)] leading-snug text-[var(--ptv-suave)]">
-              A fila segue a <b className="text-[var(--ptv-texto)]">ordem de chegada</b>. Estas são só sugestões para juntar o que usa a mesma linha ou o mesmo molde.
+              A fila segue a <b className="text-[var(--ptv-texto)]">ordem de chegada dos pedidos</b>. Estas são só sugestões para juntar o que usa a mesma linha ou o mesmo molde.
             </p>
           </aside>
         )}
       </div>
 
       {/* ---- rodapé: páginas e o recado para quem costura ---------------- */}
-      <footer className="flex items-center gap-4 px-[2vw] pb-[1.6vh] text-[clamp(0.7rem,0.95vw,1.1rem)] text-[var(--ptv-suave)]">
-        <p className="min-w-0 flex-1 truncate">
+      <footer className="flex items-center gap-4 px-[2vw] pb-[max(1.6vh,env(safe-area-inset-bottom))] text-[clamp(0.7rem,0.95vw,1.1rem)] text-[var(--ptv-suave)] max-sm:flex-col max-sm:items-start max-sm:gap-1.5">
+        {/* no celular o recado QUEBRA a linha (cortado com "…" ninguém lia o fim, relato do dono) */}
+        <p className="min-w-0 flex-1 leading-snug sm:truncate">
           {dados?.cortada && <b className="text-[var(--ptv-atencao)]">Lista grande demais: mostrando só os pedidos mais antigos. </b>}
           Terminou uma peça? <b className="text-[var(--ptv-texto)]">Entregue na expedição</b>: ela marca &ldquo;pronta&rdquo; e a peça sai desta tela.
         </p>
@@ -340,71 +354,79 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
   );
 }
 
-/** Uma linha da fila: posição, quantas fazer, o modelo, a cor, para quem é, e o tamanho grande na ponta. */
-function Linha({ peca: p, posicao, novo, ordem, agora }: { peca: Peca; posicao: number; novo: boolean; ordem: number; agora: Date }) {
-  const aviso = avisoDaPeca(p);
-  const tempo = tempoNaLista(p.desde, agora);
+/** O cabeçalho do bloco: a posição do PEDIDO na fila, quem é, quantas peças faltam e a pressa dele. */
+function Cabecalho({ pedido: o, posicao, continua, ordem, agora }: { pedido: Pedido | PedidoDaTv; posicao: number; continua: boolean; ordem: number; agora: Date }) {
+  const aviso = avisoDaPeca(o);
+  const tempo = tempoNaLista(o.desde, agora);
   return (
     <li
-      className="ptv-linha flex min-h-0 items-center gap-[1.1vw] pe-[1vw] ps-[1.3vw]"
+      className="ptv-pedido flex min-h-0 items-center gap-[0.9vw] ps-[0.3vw]"
+      data-tom={aviso?.tom ?? "ok"}
+      style={{ flex: `${PESO_DO_CABECALHO} 1 0`, animationDelay: `${Math.min(ordem, 11) * 55}ms` }}
+    >
+      <span className="ptv-posicao shrink-0 text-[clamp(0.8rem,1.1vw,1.35rem)]">{posicao}</span>
+      <p className="min-w-0 truncate text-[clamp(0.95rem,1.45vw,1.8rem)] font-extrabold leading-none tracking-tight">
+        {/* no celular a palavra "Pedido" comia o nome da cliente: lá fica só o número */}
+        <span className="font-semibold text-[var(--ptv-suave)] max-sm:hidden">Pedido </span>
+        <span className="tabular-nums">{o.numero}</span>
+        <span className="text-[var(--ptv-suave)]"> · </span>
+        {nomeCurto(o.cliente)}
+      </p>
+      <span className="shrink-0 text-[clamp(0.7rem,0.95vw,1.15rem)] font-semibold text-[var(--ptv-suave)]">
+        {o.pecas} peça{o.pecas === 1 ? "" : "s"}
+        {continua ? " · continua" : ""}
+      </span>
+      {aviso && (
+        <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.72vw,0.88rem)]" data-tom={aviso.tom}>
+          {aviso.texto}
+        </span>
+      )}
+      {tempo && <span className="ms-auto hidden shrink-0 text-[clamp(0.65rem,0.85vw,1.05rem)] text-[var(--ptv-suave)] md:inline">{tempo}</span>}
+    </li>
+  );
+}
+
+/** Uma peça do pedido: quantas fazer, o modelo, a cor, e o tamanho grande na ponta. */
+function Linha({ linha: l, pedido, novo, ordem }: { linha: LinhaDaFila; pedido: Pedido | PedidoDaTv; novo: boolean; ordem: number }) {
+  const aviso = avisoDaPeca(pedido);
+  return (
+    <li
+      className="ptv-linha flex min-h-0 items-center gap-[1.1vw] pe-[1vw] ps-[1.6vw]"
       data-tom={aviso?.tom ?? "ok"}
       data-novo={novo ? "1" : undefined}
-      style={{ animationDelay: `${Math.min(ordem, 11) * 55}ms`, ["--ptv-cor" as string]: p.hex ?? "#5b606c" }}
+      style={{ flex: "1 1 0", animationDelay: `${Math.min(ordem, 11) * 55}ms`, ["--ptv-cor" as string]: l.hex ?? "#5b606c" }}
     >
-      <span className="w-[1.6em] shrink-0 text-center text-[clamp(0.8rem,1.1vw,1.35rem)] font-bold tabular-nums text-[var(--ptv-suave)]">{posicao}</span>
-
       {/* quantas fazer: o número que se lê do outro lado da sala */}
-      <span className="w-[2.3em] shrink-0 text-right text-[clamp(1.7rem,3.1vw,3.9rem)] font-extrabold leading-none tabular-nums tracking-tight" aria-label={`${p.quantidade} ${p.quantidade === 1 ? "peça" : "peças"}`}>
-        {p.quantidade}
+      <span className="w-[2.3em] shrink-0 text-right text-[clamp(1.6rem,2.9vw,3.6rem)] font-extrabold leading-none tabular-nums tracking-tight" aria-label={`${l.quantidade} ${l.quantidade === 1 ? "peça" : "peças"}`}>
+        {l.quantidade}
         <span className="text-[0.5em] font-bold text-[var(--ptv-suave)]">×</span>
       </span>
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-[0.7vw]">
-          <p className="min-w-0 truncate text-[clamp(1.05rem,1.75vw,2.15rem)] font-extrabold leading-tight tracking-tight">{p.modelo || "Peça"}</p>
+          <p className="min-w-0 truncate text-[clamp(1.05rem,1.75vw,2.15rem)] font-extrabold leading-tight tracking-tight">{l.modelo || "Peça"}</p>
           {novo && (
             <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.72vw,0.88rem)]" data-tom="novo">
               NOVO
             </span>
           )}
-          {/* no celular o selo comia o nome do modelo: lá a pressa é a borda vermelha da linha */}
-          {aviso && (
-            <span className="ptv-selo shrink-0 text-[clamp(0.55rem,0.72vw,0.88rem)] max-sm:hidden" data-tom={aviso.tom}>
-              {aviso.texto}
-            </span>
-          )}
         </div>
-        <p className="mt-[0.25vh] flex items-center gap-[0.45em] truncate text-[clamp(0.72rem,1.02vw,1.25rem)] text-[var(--ptv-suave)]">
-          {p.cor && (
-            <>
-              <span className="inline-block size-[0.85em] shrink-0 rounded-full border border-white/45" style={{ background: p.hex ?? "#5b606c" }} aria-hidden />
-              <b className="shrink-0 font-bold text-[var(--ptv-texto)]">{p.cor}</b>
-              <span aria-hidden>·</span>
-            </>
-          )}
-          <span className="min-w-0 truncate">
-            {p.pedidos.slice(0, 2).map((o, k) => (
-              <span key={o.numero}>
-                {k > 0 && ", "}
-                <span className="tabular-nums">{k === 0 ? "pedido " : ""}{o.numero}</span>{" "}
-                <b className="font-semibold text-[var(--ptv-texto)]">{nomeCurto(o.cliente)}</b>
-                {p.pedidos.length > 1 && ` ×${o.quantidade}`}
-              </span>
-            ))}
-            {p.pedidos.length > 2 && ` e mais ${p.pedidos.length - 2}`}
-            {tempo && <span className="hidden sm:inline"> · {tempo.replace("na lista ", "")}</span>}
-          </span>
-        </p>
+        {l.cor && (
+          <p className="mt-[0.25vh] flex items-center gap-[0.45em] truncate text-[clamp(0.72rem,1.02vw,1.25rem)]">
+            <span className="inline-block size-[0.85em] shrink-0 rounded-full border border-white/45" style={{ background: l.hex ?? "#5b606c" }} aria-hidden />
+            <b className="min-w-0 truncate font-bold">{l.cor}</b>
+          </p>
+        )}
       </div>
 
       {/* o tamanho, grande: é o que mais se erra na costura */}
-      {p.tamanho && (
+      {l.tamanho && (
         <div
           className="ptv-tamanho h-[76%] max-h-[5.4rem] min-w-[clamp(2.8rem,4.6vw,5.4rem)] shrink-0 px-[0.6vw]"
-          style={{ fontSize: p.tamanho.length > 3 ? "clamp(0.85rem,1.3vw,1.6rem)" : "clamp(1.3rem,2.3vw,2.8rem)" }}
-          aria-label={`tamanho ${p.tamanho}`}
+          style={{ fontSize: l.tamanho.length > 3 ? "clamp(0.85rem,1.3vw,1.6rem)" : "clamp(1.3rem,2.3vw,2.8rem)" }}
+          aria-label={`tamanho ${l.tamanho}`}
         >
-          {p.tamanho}
+          {l.tamanho}
         </div>
       )}
     </li>

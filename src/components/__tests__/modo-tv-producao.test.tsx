@@ -29,10 +29,23 @@ const peca = (chave: string, x: object = {}) => ({
   hex: "#1b2a4a",
   ...x,
 });
-const resposta = (pecas: object[], placar: object = {}) => ({
+type PecaDeTeste = ReturnType<typeof peca>;
+/** a fila que a tela desenha: um bloco por pedido, com as peças dele (como a rota monta) */
+const filaDe = (pecas: PecaDeTeste[]) => {
+  const blocos = new Map<string, { id: string; numero: string; cliente: string; pecas: number; dias: number | null; nivel: string; sai: string | null; desde: string | null; linhas: object[] }>();
+  for (const p of pecas)
+    for (const o of p.pedidos) {
+      const b = blocos.get(o.numero) ?? { id: o.numero, numero: o.numero, cliente: o.cliente, pecas: 0, dias: p.dias, nivel: p.nivel, sai: p.sai, desde: p.desde, linhas: [] };
+      b.pecas += o.quantidade;
+      b.linhas.push({ chave: `${p.chave}|${o.numero}`, variantId: p.chave, modelo: p.modelo, cor: p.cor, tamanho: p.tamanho, quantidade: o.quantidade, desde: p.desde, hex: p.hex });
+      blocos.set(o.numero, b);
+    }
+  return [...blocos.values()];
+};
+const resposta = (pecas: PecaDeTeste[], placar: object = {}) => ({
   ok: true,
   status: 200,
-  json: async () => ({ loja: "Toque Leve", agora: AGORA, placar: { pecas: 3, modelos: 1, pedidos: 1, urgentes: 3, prontas: 0, maisAntigo: 3, ...placar }, pecas }),
+  json: async () => ({ loja: "Toque Leve", agora: AGORA, placar: { pecas: 3, modelos: 1, pedidos: 1, urgentes: 3, prontas: 0, maisAntigo: 3, ...placar }, pecas, fila: filaDe(pecas) }),
 });
 
 let buscar: ReturnType<typeof vi.fn>;
@@ -66,6 +79,24 @@ describe("o Modo TV da produção", () => {
     expect(document.body.textContent).not.toMatch(/[—–]/);
     expect(screen.getByText("3 DIAS ESPERANDO")).toBeTruthy();
     expect(screen.getByText(/Entregue na expedição/)).toBeTruthy();
+  });
+
+  it("a fila é POR PEDIDO: um cabeçalho com o número e a cliente, e as peças dele juntas embaixo; a mesma peça em dois pedidos são duas linhas", async () => {
+    buscar.mockResolvedValue(
+      resposta([
+        peca("v1", { quantidade: 5, pedidos: [{ numero: "#0490", cliente: "Maria Aparecida da Silva", quantidade: 3 }, { numero: "#0493", cliente: "Loja Bela", quantidade: 2 }] }),
+        peca("v2", { modelo: "Regata Nadador", cor: "Preto", tamanho: "G" }),
+      ])
+    );
+    render(<ModoTvDaProducao aoFechar={() => {}} />);
+    await assentar();
+    const itens = [...document.querySelectorAll("ol > li:not([aria-hidden])")].map((li) => li.textContent ?? "");
+    expect(itens).toHaveLength(5);
+    expect(itens[0]).toMatch(/^1Pedido #0490 · Maria Aparecida6 peças/);
+    expect(itens[1]).toMatch(/3×Regata Quadrada/);
+    expect(itens[2]).toMatch(/3×Regata Nadador/);
+    expect(itens[3]).toMatch(/^2Pedido #0493 · Loja Bela2 peças/);
+    expect(itens[4]).toMatch(/2×Regata Quadrada/);
   });
 
   it("pede de novo sozinha; quando CHEGA pedido cai o alerta com a moldura acesa, a linha acende como NOVO, e o alerta some sozinho", async () => {

@@ -728,6 +728,26 @@ body.teclado-aberto .so-com-teclado {
   border: 1px solid var(--ptv-borda);
   border-radius: 0.9rem;
 }
+/* o cabeçalho do bloco de um pedido: sem caixa, só o número da fila e quem é */
+.ptv-pedido {
+  animation: ptv-entrar 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ptv-posicao {
+  display: grid;
+  place-items: center;
+  min-width: 1.9em;
+  height: 1.9em;
+  padding: 0 0.4em;
+  border-radius: 0.55rem;
+  background: var(--ptv-acento);
+  color: #1a0d02;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ptv-pedido[data-tom="alerta"] .ptv-posicao {
+  background: var(--ptv-alerta);
+  color: #1a0306;
+}
 .ptv-linha {
   position: relative;
   overflow: hidden;
@@ -924,6 +944,7 @@ body.teclado-aberto .so-com-teclado {
 }
 @media (prefers-reduced-motion: reduce) {
   .ptv-linha,
+  .ptv-pedido,
   .ptv-linha[data-novo="1"],
   .ptv-dica,
   .ptv-selo[data-tom="alerta"],

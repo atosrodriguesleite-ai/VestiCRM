@@ -25,10 +25,12 @@ export async function GET() {
       producaoParaATv(porta.user),
       db.company.findUnique({ where: { id: porta.user.companyId }, select: { name: true, catalogColors: { select: { name: true, hex: true } } } }),
     ]);
-    const { pecas, placar } = montarProducaoDaTv(pedidos, agora);
+    const { pecas, fila, placar } = montarProducaoDaTv(pedidos, agora);
     const bolinha = makeSwatch(loja?.catalogColors ?? []);
     return NextResponse.json(
-      { loja: loja?.name ?? "", agora: agora.toISOString(), cortada, placar, pecas: pecas.map((p) => ({ ...p, hex: p.cor ? bolinha(p.cor) : null })) },
+      { loja: loja?.name ?? "", agora: agora.toISOString(), cortada, placar, pecas: pecas.map((p) => ({ ...p, hex: p.cor ? bolinha(p.cor) : null })),
+        // a fila que a tela desenha: um bloco por pedido, com as peças dele
+        fila: fila.map((g) => ({ ...g, linhas: g.linhas.map((l) => ({ ...l, hex: l.cor ? bolinha(l.cor) : null })) })), },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e) {

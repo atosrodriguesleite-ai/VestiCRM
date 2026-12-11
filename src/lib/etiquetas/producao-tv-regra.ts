@@ -43,6 +43,24 @@ export type PecaDaTv = {
   desde: string | null;
 };
 
+/** Uma peça DE UM pedido na fila da TV (a mesma peça em dois pedidos são duas linhas, cada uma no bloco do seu pedido). */
+export type LinhaDoPedidoNaTv = { chave: string; variantId: string; modelo: string; cor: string; tamanho: string; quantidade: number; desde: string | null };
+
+/** Um pedido na fila da TV: o cabeçalho (quem é, quanta pressa) e as peças que falta fazer para ele. */
+export type PedidoDaTv = {
+  id: string;
+  numero: string;
+  cliente: string;
+  /** quantas peças falta fazer para este pedido */
+  pecas: number;
+  dias: number | null;
+  nivel: NivelDaEspera;
+  sai: "vencida" | "hoje" | null;
+  /** quando a PRIMEIRA peça dele entrou na produção: é o lugar dele na fila */
+  desde: string | null;
+  linhas: LinhaDoPedidoNaTv[];
+};
+
 export type PlacarDaProducao = { pecas: number; modelos: number; pedidos: number; urgentes: number; prontas: number; maisAntigo: number | null };
 
 /** Tem cara de TAMANHO? (PP, M, GG, XGG, G1, 38, 38/40, Único, U) */
@@ -69,14 +87,16 @@ function urgente(p: PecaDaTv): boolean {
   return p.nivel === "alerta" || p.sai !== null;
 }
 
-export function montarProducaoDaTv(pedidos: PedidoNaTv[], agora: Date = new Date()): { pecas: PecaDaTv[]; placar: PlacarDaProducao } {
+export function montarProducaoDaTv(pedidos: PedidoNaTv[], agora: Date = new Date()): { pecas: PecaDaTv[]; fila: PedidoDaTv[]; placar: PlacarDaProducao } {
   const porPeca = new Map<string, PecaDaTv>();
+  const fila: PedidoDaTv[] = [];
   const esperando = new Set<string>();
   let prontas = 0;
   for (const o of pedidos) {
     const dias = diasEsperando(o.pagoEm, agora);
     const situacao = situacaoDaPrevisao(o.previsaoEnvio, agora);
     const sai = situacao === "vencida" || situacao === "hoje" ? situacao : null;
+    const grupo: PedidoDaTv = { id: o.id, numero: o.numero, cliente: o.cliente, pecas: 0, dias, nivel: nivelDaEspera(dias), sai, desde: null, linhas: [] };
     for (const p of o.producao?.pecas ?? []) {
       const pronta = Math.max(0, Math.min(p.quantidade, p.pronta));
       prontas += pronta;
@@ -84,6 +104,9 @@ export function montarProducaoDaTv(pedidos: PedidoNaTv[], agora: Date = new Date
       if (falta <= 0) continue;
       esperando.add(o.id);
       const { cor, tamanho } = corETamanho(p.detalhe);
+      grupo.pecas += falta;
+      grupo.linhas.push({ chave: `${p.variantId}|${o.numero}`, variantId: p.variantId, modelo: p.rotulo, cor, tamanho, quantidade: falta, desde: p.desde });
+      if (p.desde && (!grupo.desde || p.desde < grupo.desde)) grupo.desde = p.desde;
       const atual: PecaDaTv = porPeca.get(p.variantId) ?? {
         chave: p.variantId,
         modelo: p.rotulo,
@@ -103,12 +126,15 @@ export function montarProducaoDaTv(pedidos: PedidoNaTv[], agora: Date = new Date
       if (p.desde && (!atual.desde || p.desde < atual.desde)) atual.desde = p.desde;
       porPeca.set(p.variantId, atual);
     }
+    if (grupo.linhas.length > 0) fila.push(grupo);
   }
+  ordenarAFila(fila);
   const pecas = [...porPeca.values()].map((p) => ({ ...p, nivel: nivelDaEspera(p.dias) }));
   ordenarPorChegada(pecas);
   const comDias = pecas.map((p) => p.dias).filter((d): d is number => d !== null);
   return {
     pecas,
+    fila,
     placar: {
       pecas: pecas.reduce((s, p) => s + p.quantidade, 0),
       modelos: pecas.length,
@@ -130,13 +156,7 @@ export function chaveDeAgrupar(texto: string): string {
   return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/**
- * A ORDEM DA FILA É A DE CHEGADA (decisão do dono, 11/12/2026): a peça que
- * foi passada para a produção primeiro é a primeira da lista. Cor, modelo e
- * tamanho NÃO mexem na ordem: são só a sugestão do painel "Para ganhar
- * tempo". A pressa também não reordena (o selo vermelho da linha a diz).
- * Peça sem data de entrada (rascunho antigo) vai para o fim.
- */
+/** A lista SOMADA por peça (placar, dicas e conferência): por chegada, só para a ordem ser estável. */
 function ordenarPorChegada(pecas: PecaDaTv[]): void {
   pecas.sort(
     (a, b) =>
@@ -147,6 +167,71 @@ function ordenarPorChegada(pecas: PecaDaTv[]): void {
       compararTamanhos(a.tamanho, b.tamanho) ||
       a.chave.localeCompare(b.chave)
   );
+}
+
+/**
+ * A FILA DA TV É POR PEDIDO (pedido do dono, 11/12/2026: "quando tem peças
+ * para o mesmo pedido, não seria melhor agrupar?"): cada pedido é um bloco,
+ * no lugar em que a PRIMEIRA peça dele chegou à produção, com as peças dele
+ * juntas embaixo — quem costura fecha um pedido de cada vez. Dentro do
+ * bloco, a ordem em que as peças chegaram; empate, modelo, cor e tamanho.
+ */
+function ordenarAFila(fila: PedidoDaTv[]): void {
+  const porChegada = (a: { desde: string | null }, b: { desde: string | null }) =>
+    (a.desde ? 0 : 1) - (b.desde ? 0 : 1) || (a.desde ?? "").localeCompare(b.desde ?? "");
+  fila.sort((a, b) => porChegada(a, b) || pressa(b) - pressa(a) || a.numero.localeCompare(b.numero, "pt-BR"));
+  for (const g of fila)
+    g.linhas.sort(
+      (a, b) =>
+        porChegada(a, b) ||
+        `${a.modelo} ${a.cor}`.localeCompare(`${b.modelo} ${b.cor}`, "pt-BR") ||
+        compararTamanhos(a.tamanho, b.tamanho) ||
+        a.chave.localeCompare(b.chave)
+    );
+}
+
+export type ItemDaPagina =
+  | { tipo: "pedido"; pedido: PedidoDaTv; posicao: number; continua: boolean }
+  | { tipo: "linha"; linha: LinhaDoPedidoNaTv; pedido: PedidoDaTv };
+
+/** Quanto do espaço de uma linha o cabeçalho do pedido ocupa. */
+export const PESO_DO_CABECALHO = 0.62;
+
+/**
+ * As páginas da fila por pedido: cabem `capacidade` linhas por página, e o
+ * cabeçalho do pedido custa menos que uma linha. O cabeçalho nunca fica
+ * sozinho no pé da página, e o pedido que não cabe inteiro continua na
+ * página seguinte com o cabeçalho repetido ("continua").
+ */
+export function paginarFila(fila: readonly PedidoDaTv[], capacidade: number): ItemDaPagina[][] {
+  const cabe = Math.max(1 + PESO_DO_CABECALHO, capacidade);
+  const paginas: ItemDaPagina[][] = [];
+  let atual: ItemDaPagina[] = [];
+  let usado = 0;
+  const virar = () => {
+    if (atual.length) paginas.push(atual);
+    atual = [];
+    usado = 0;
+  };
+  fila.forEach((pedido, i) => {
+    let aberto = false;
+    for (const linha of pedido.linhas) {
+      const custo = (aberto ? 0 : PESO_DO_CABECALHO) + 1;
+      if (usado + custo > cabe + 1e-9) {
+        virar();
+        aberto = false;
+      }
+      if (!aberto) {
+        atual.push({ tipo: "pedido", pedido, posicao: i + 1, continua: linha !== pedido.linhas[0] });
+        usado += PESO_DO_CABECALHO;
+        aberto = true;
+      }
+      atual.push({ tipo: "linha", linha, pedido });
+      usado += 1;
+    }
+  });
+  virar();
+  return paginas;
 }
 
 export type DicaDeTempo = { tipo: "cor-e-modelo" | "cor" | "modelo"; titulo: string; texto: string; pecas: number };
