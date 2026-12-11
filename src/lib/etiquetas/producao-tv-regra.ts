@@ -8,11 +8,9 @@
  * (`producaoDoPedido`) e a urgência é a régua da expedição (RN-115: dias
  * úteis pago e parado, previsão de envio).
  *
- * Redesenho de 11/12/2026 (pedido do dono, com a referência dele): a lista
- * sai na ORDEM QUE POUPA TROCA NA MÁQUINA — mesma cor junta (não troca a
- * linha), dentro da cor o mesmo modelo junto (não troca o molde) —, com o
- * bloco que tem pressa na frente; o painel "Para ganhar tempo" diz os
- * agrupamentos; a tela ALERTA quando chega peça de um pedido; e cada pedido
+ * Redesenho de 11/12/2026 (pedido do dono, com a referência dele): a fila
+ * sai por ORDEM DE CHEGADA na produção (cor e modelo não reordenam nada);
+ * o painel "Para ganhar tempo" SUGERE os agrupamentos; a tela ALERTA quando chega peça de um pedido; e cada pedido
  * vai com o NOME DA CLIENTE (a primeira versão levava só o número).
  */
 
@@ -107,7 +105,7 @@ export function montarProducaoDaTv(pedidos: PedidoNaTv[], agora: Date = new Date
     }
   }
   const pecas = [...porPeca.values()].map((p) => ({ ...p, nivel: nivelDaEspera(p.dias) }));
-  ordenarParaACostura(pecas);
+  ordenarPorChegada(pecas);
   const comDias = pecas.map((p) => p.dias).filter((d): d is number => d !== null);
   return {
     pecas,
@@ -133,29 +131,19 @@ export function chaveDeAgrupar(texto: string): string {
 }
 
 /**
- * A ORDEM DA LISTA é a ordem de costurar: blocos de COR (a linha na máquina
- * não troca), dentro da cor o MODELO junto (o molde não troca), dentro do
- * modelo os tamanhos na ordem da arara. Quem vai na frente é o bloco que tem
- * a peça com mais pressa — a pressa escolhe POR ONDE começar, o agrupamento
- * escolhe o que vem em seguida. Peça sem cor não forma bloco com outra sem
- * cor de modelo diferente (não há linha em comum para aproveitar).
+ * A ORDEM DA FILA É A DE CHEGADA (decisão do dono, 11/12/2026): a peça que
+ * foi passada para a produção primeiro é a primeira da lista. Cor, modelo e
+ * tamanho NÃO mexem na ordem: são só a sugestão do painel "Para ganhar
+ * tempo". A pressa também não reordena (o selo vermelho da linha a diz).
+ * Peça sem data de entrada (rascunho antigo) vai para o fim.
  */
-function ordenarParaACostura(pecas: PecaDaTv[]): void {
-  const cor = (p: PecaDaTv) => (p.cor ? `c:${chaveDeAgrupar(p.cor)}` : `m:${chaveDeAgrupar(p.modelo)}`);
-  const modelo = (p: PecaDaTv) => `${cor(p)}|${chaveDeAgrupar(p.modelo)}`;
-  const maior = (chave: (p: PecaDaTv) => string) => {
-    const m = new Map<string, number>();
-    for (const p of pecas) m.set(chave(p), Math.max(m.get(chave(p)) ?? 0, pressa(p)));
-    return m;
-  };
-  const daCor = maior(cor);
-  const doModelo = maior(modelo);
+function ordenarPorChegada(pecas: PecaDaTv[]): void {
   pecas.sort(
     (a, b) =>
-      daCor.get(cor(b))! - daCor.get(cor(a))! ||
-      cor(a).localeCompare(cor(b), "pt-BR") ||
-      doModelo.get(modelo(b))! - doModelo.get(modelo(a))! ||
-      modelo(a).localeCompare(modelo(b), "pt-BR") ||
+      (a.desde ? 0 : 1) - (b.desde ? 0 : 1) ||
+      (a.desde ?? "").localeCompare(b.desde ?? "") ||
+      pressa(b) - pressa(a) ||
+      `${a.modelo} ${a.cor}`.localeCompare(`${b.modelo} ${b.cor}`, "pt-BR") ||
       compararTamanhos(a.tamanho, b.tamanho) ||
       a.chave.localeCompare(b.chave)
   );

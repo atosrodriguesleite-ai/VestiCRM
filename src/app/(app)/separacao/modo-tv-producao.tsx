@@ -31,8 +31,8 @@ import { textoDeAtualizado } from "@/lib/bi/hoje-regra";
  * ao aparelho para não apagar.
  *
  * Redesenho de 11/12/2026 (pedido do dono, com a referência dele): fila
- * NUMERADA em linhas, na ordem de costurar (mesma cor junta, depois mesmo
- * modelo); o painel "Para ganhar tempo"; o nome da cliente ao lado do
+ * NUMERADA em linhas, por ordem de chegada; o painel "Para ganhar tempo" (só
+ * sugestão: não mexe na ordem); o nome da cliente ao lado do
  * pedido; e, quando CHEGA pedido, um aviso cai do topo e a moldura da tela
  * muda de cor por alguns segundos. Chapado, sem brilho nem degradê.
  */
@@ -262,7 +262,7 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
         <Numero rotulo="prontas" valor={placar?.prontas} cor="var(--ptv-ok)" apagado={!placar?.prontas} />
       </div>
 
-      {/* ---- a fila (na ordem de costurar) e o painel "Para ganhar tempo" ---- */}
+      {/* ---- a fila (por ordem de chegada) e o painel "Para ganhar tempo" ---- */}
       <div className="flex min-h-0 flex-1 gap-[1.4vw] px-[2vw] py-[1.8vh]">
         <div ref={area} className="min-h-0 min-w-0 flex-1">
           {!dados ? (
@@ -312,7 +312,7 @@ export function ModoTvDaProducao({ aoFechar }: { aoFechar: () => void }) {
               ))
             )}
             <p className="mt-auto text-[clamp(0.62rem,0.78vw,0.95rem)] leading-snug text-[var(--ptv-suave)]">
-              A fila já está nessa ordem: <b className="text-[var(--ptv-texto)]">mesma cor junta</b>, depois <b className="text-[var(--ptv-texto)]">mesmo modelo</b>. O que tem pressa puxa o bloco para cima.
+              A fila segue a <b className="text-[var(--ptv-texto)]">ordem de chegada</b>. Estas são só sugestões para juntar o que usa a mesma linha ou o mesmo molde.
             </p>
           </aside>
         )}

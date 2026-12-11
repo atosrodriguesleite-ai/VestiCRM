@@ -180,20 +180,21 @@ describe("a TV da produção", () => {
     expect(placar).toMatchObject({ pecas: 6, modelos: 1, pedidos: 2, prontas: 4 });
   });
 
-  it("o que tem pressa vem primeiro (cada peça de uma cor): envio atrasado, envio hoje, depois o pago há mais tempo", () => {
+  it("a fila é por ORDEM DE CHEGADA na produção; a pressa não reordena, só ganha o selo", () => {
     const { pecas, placar } = montarProducaoDaTv(
       [
-        pedido("novo", {}, [{ v: "a", q: 1, detalhe: "Azul · M" }]),
-        pedido("velho", { pagoEm: "2026-12-07T15:00:00.000Z" }, [{ v: "b", q: 2, detalhe: "Branco · M" }]), // 3 dias úteis
-        pedido("hoje", { previsaoEnvio: "2026-12-10" }, [{ v: "c", q: 1, detalhe: "Café · M" }]),
-        pedido("atrasado", { previsaoEnvio: "2026-12-09" }, [{ v: "d", q: 5, detalhe: "Dourado · M" }]),
+        pedido("novo", {}, [{ v: "a", q: 1, desde: "2026-12-10T14:00:00.000Z" }]),
+        pedido("velho", { pagoEm: "2026-12-07T15:00:00.000Z" }, [{ v: "b", q: 2, desde: "2026-12-10T09:00:00.000Z" }]), // 3 dias úteis
+        pedido("hoje", { previsaoEnvio: "2026-12-10" }, [{ v: "c", q: 1, desde: "2026-12-10T13:00:00.000Z" }]),
+        pedido("atrasado", { previsaoEnvio: "2026-12-09" }, [{ v: "d", q: 5, desde: "2026-12-10T12:00:00.000Z" }]),
+        pedido("antigo", {}, [{ v: "e", q: 1 }]), // sem data de entrada: vai para o fim
       ],
       AGORA
     );
-    expect(pecas.map((p) => p.chave)).toEqual(["d", "c", "b", "a"]);
-    expect(avisoDaPeca(pecas[0])).toEqual({ texto: "ENVIO ATRASADO", tom: "alerta" });
-    expect(avisoDaPeca(pecas[1])).toEqual({ texto: "SAI HOJE", tom: "alerta" });
-    expect(avisoDaPeca(pecas[2])).toEqual({ texto: "3 DIAS ESPERANDO", tom: "alerta" });
+    expect(pecas.map((p) => p.chave)).toEqual(["b", "d", "c", "a", "e"]);
+    expect(avisoDaPeca(pecas[1])).toEqual({ texto: "ENVIO ATRASADO", tom: "alerta" });
+    expect(avisoDaPeca(pecas[2])).toEqual({ texto: "SAI HOJE", tom: "alerta" });
+    expect(avisoDaPeca(pecas[0])).toEqual({ texto: "3 DIAS ESPERANDO", tom: "alerta" });
     expect(avisoDaPeca(pecas[3])).toBeNull();
     expect(placar.urgentes).toBe(8);
     expect(placar.maisAntigo).toBe(3);
@@ -245,18 +246,10 @@ describe("a TV da produção", () => {
     ];
   };
 
-  it("a fila sai na ordem de costurar: mesma COR junta, dentro dela o mesmo MODELO, tamanhos na ordem da arara", () => {
+  it("cor, modelo e tamanho NÃO mexem na ordem da fila: são só a sugestão do painel", () => {
+    // todas sem data de entrada: o desempate é o nome, nunca um bloco por cor
     const { pecas } = montarProducaoDaTv(fila(), AGORA);
-    // Azul Marinho (Alça, depois as duas Quadradas P e M), Off-white, Preto — caixa e acento não separam a cor
-    expect(pecas.map((p) => p.chave)).toEqual(["alc-mar-g", "qua-mar-p", "qua-mar-m", "qua-off-p", "nad-pre-g"]);
-  });
-
-  it("a pressa puxa o BLOCO da cor para cima, sem desmanchar o bloco", () => {
-    const pedidos = fila();
-    pedidos[0] = { ...pedidos[0], previsaoEnvio: "2026-12-09" }; // o pedido do Nadador Preto e da Alça Azul Marinho está atrasado
-    const { pecas } = montarProducaoDaTv(pedidos, AGORA);
-    // os dois blocos com peça atrasada vão na frente (empate: ordem alfabética da cor); o Azul Marinho segue inteiro, com a atrasada primeiro
-    expect(pecas.map((p) => p.chave)).toEqual(["alc-mar-g", "qua-mar-p", "qua-mar-m", "nad-pre-g", "qua-off-p"]);
+    expect(pecas.map((p) => p.chave)).toEqual(["alc-mar-g", "nad-pre-g", "qua-mar-p", "qua-mar-m", "qua-off-p"]);
   });
 
   it("para ganhar tempo: cor E modelo é a melhor, depois a mesma cor, depois o mesmo modelo — e nada repetido", () => {

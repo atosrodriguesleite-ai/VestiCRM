@@ -4722,11 +4722,12 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   uma FILA NUMERADA em linhas**, chapada, sem degradê nem brilho — posição,
   quantas fazer, modelo, cor, pedido e o tamanho grande na ponta; a tarja da
   esquerda é a cor da peça; **nenhum texto da TV leva travessão**;
-  (b) **a ordem da fila é a de COSTURAR** (`ordenarParaACostura`): mesma cor
-  junta (a linha na máquina não troca), dentro da cor o mesmo modelo junto
-  (o molde não troca), tamanhos na ordem da arara — **a pressa da RN-115
-  puxa o BLOCO da cor para cima**, sem desmanchá-lo (antes a ordem era só a
-  pressa, peça a peça); (c) o painel **"Para ganhar tempo"**
+  (b) **a ordem da fila é a de CHEGADA** (`ordenarPorChegada`, correção do
+  dono no mesmo dia: a primeira entrega agrupava a fila por cor e modelo, e
+  ele respondeu que *"a ordem da fila é por chegada; cor, modelo e tamanho é
+  apenas um campo de sugestão"*): a peça passada para a produção primeiro é
+  a primeira da lista; cor, modelo, tamanho e pressa NÃO reordenam (a pressa
+  da RN-115 aparece no selo da linha e no placar); (c) o painel **"Para ganhar tempo"**
   (`dicasParaGanharTempo`, conta pura, sem IA), pela régua que o dono
   desenhou: mesma cor E modelo é a melhor sequência, depois a mesma cor,
   depois o mesmo modelo — só o que junta duas linhas ou mais, contando
@@ -4749,10 +4750,10 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   TV cobre a pílula de versão nova (RN-113) — ela só pega versão nova quando
   alguém recarrega; o alerta de chegada é só VISUAL (sem som: o navegador
   barra áudio sem toque, e a TV aberta pelo endereço salvo não teve toque);
-  a TV vê a chegada na leitura seguinte (até 20 s depois); a ordem de
-  costura pode pôr uma peça com pressa DEPOIS de peças sem pressa da cor
-  que subiu com outra mais urgente (o selo vermelho continua dizendo qual
-  tem pressa); e o desenho foi conferido no navegador em tamanho de TV
+  a TV vê a chegada na leitura seguinte (até 20 s depois); como a fila
+  é por chegada, a peça com pressa pode estar no meio da lista (o selo
+  vermelho diz qual é); a mesma peça pedida por dois pedidos é UMA linha,
+  no lugar da chegada mais antiga; e o desenho foi conferido no navegador em tamanho de TV
   e de celular, **não numa TV de verdade**. Guardado em
   `producao-pronta.test.ts` (a regra, as visões, a soma e a TV) e
   `modo-tv-producao.test.tsx` (a TV e o botão "Pronta" em jsdom), e provado
