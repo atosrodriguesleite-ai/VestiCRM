@@ -4069,9 +4069,10 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   outra — valia o da última lida, o número trocava a cada rodada e o catálogo
   cobrava um preço só pelos dois tamanhos; (b) mexer no varejo aqui mandava o
   MESMO número para todas as variações de lá (RN-057) e achatava o preço que a
-  lojista tinha montado. **Esta é a ETAPA 1 (proteção), de três combinadas com
-  o dono**: a 2 é o catálogo público mostrar e cobrar por tamanho, a 3 são as
-  telas internas (ficha, Novo pedido, Central, Editar itens, PDF, etiqueta).
+  lojista tinha montado. **São três etapas combinadas com o dono**: a 1 é a
+  proteção (abaixo), a 2 é o catálogo público mostrar e cobrar por tamanho
+  (feita, adiante), a 3 são as telas internas (ficha, Novo pedido, Central,
+  Editar itens, etiqueta).
   A régua: (1) **a variação pode ter varejo e atacado PRÓPRIOS; nulo = segue
   o modelo** (o caso de quase toda peça), e **zero não é preço próprio** —
   toda leitura passa por `precoDoTamanho`, que só aceita número maior que
@@ -4118,9 +4119,65 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   ficava com um preço que nenhuma variação tem e a sincronização nunca
   corrigia — achado da revisão). O atacado próprio
   já tem coluna, mas **ninguém o grava ainda** (a ficha é a etapa 3).
-  **Limites ditos**: até a etapa 2, catálogo e pedidos seguem cobrando o
-  preço do MODELO para todo tamanho — agora estável (o da maioria; no empate
-  o que o modelo já tinha), não mais "o da última variação lida"; a ficha da peça ainda não
+  **ETAPA 2 — O CATÁLOGO PÚBLICO MOSTRA E COBRA POR TAMANHO** (17/12/2026,
+  `precosDoTamanho`/`precoDoCard`/`precoNoCard`/`valorDaLinha` na lib pura,
+  `lib/catalogo/preco-na-vitrine.ts`, os dois produtores da vitrine, a porta
+  `api/catalog/order` e o "Colar pedido"): (a) **quem decide é o servidor,
+  pela MESMA conta nos dois lados** — `catalogPrice` (varejo ou atacado da
+  visita, RN-018) olhando os preços DO TAMANHO, depois o desconto que estiver
+  valendo (link de campanha, RN-040, ou catálogo de campanha); a porta do
+  pedido refaz a conta por variação ao receber (RN-009) e grava o
+  `unitPrice` de cada linha — número mandado pelo navegador é ignorado, e
+  preço próprio zerado cai no do modelo; (b) **a vitrine só recebe o preço
+  do tamanho quando ele DIFERE do modelo** (`preco`, `precoCheio` para o
+  riscado, `atacado`): a loja que não usa preço por tamanho não ganha um
+  byte nem muda de tela; (c) **o card (produto × cor) anuncia "a partir de"
+  o MENOR preço entre os tamanhos DISPONÍVEIS** — com só o Plus em estoque
+  ele diz o preço do Plus, nunca um que não dá para comprar; tamanhos de
+  preço igual seguem com o número seco, como sempre; (d) **cada linha de
+  tamanho mostra o preço dela** (na folha da peça e no "ajustar tamanhos" da
+  sacola), só quando variam; a sacola, o total, o mínimo por valor, a
+  mensagem do WhatsApp e os eventos de rastreio somam cada tamanho pelo
+  preço dele (em centavos inteiros); a linha do atacado diz "desde R$ X"
+  quando o atacado varia; (e) o **"Colar pedido do WhatsApp"** (RN-012) e o
+  **catálogo em PDF** (RN-094, "a partir de" no card) seguem a mesma conta —
+  o colado cobraria o preço do modelo num pedido que a vitrine mostrou por
+  tamanho. Provado pela rota de verdade contra o Postgres local
+  (`scripts/e2e-catalogo-preco-por-tamanho.ts`, 33 conferências: varejo,
+  link de campanha de 10%, catálogo de campanha de 20%, link de atacado,
+  número inventado no corpo, preço próprio zerado, e a peça comum chegando
+  igual a antes) e no navegador em tamanho de celular. **Dois achados da
+  revisão entraram junto**: (f) **o total da mensagem que não bate com o
+  gravado vira AVISO no pedido** — a mensagem do WhatsApp é montada pela
+  tela da cliente, o pedido pelo preço do servidor; a página aberta antes de
+  um preço mudar, ou o pedido da fila do aparelho (RN-010), chegava com dois
+  totais e nada dizia. O pedido ENTRA sempre (recusar o perderia) e a
+  observação e o histórico dizem os dois valores e mandam confirmar antes de
+  cobrar (vale para qualquer mudança de preço entre a tela e o envio, não só
+  a de tamanho; a campanha que mudou segue com o aviso dela, RN-040);
+  (g) **a ficha da peça MOSTRA o preço próprio** — sem isso o catálogo
+  cobraria um número que nenhuma tela interna mostra: cada tamanho com
+  preço próprio leva o selo "varejo R$ X · atacado R$ Y" na linha da grade,
+  a faixa violeta diz que é isso que o catálogo cobra, e o botão **"Voltar
+  ao preço da peça"** limpa o preço próprio dos tamanhos que são SÓ DAQUI
+  (o do tamanho ligado à Nuvemshop muda lá e a sincronização traz; apagar
+  aqui só o faria voltar na rodada seguinte), sob a trava do produto e com
+  registro na Central de Comunicação (`produtos.preco-de-tamanho-removido`,
+  quem e o que havia).
+  **Limites ditos**: as telas INTERNAS (Novo pedido, Central, Editar itens)
+  ainda sugerem o preço do MODELO ao montar ou acrescentar peça à mão — é a
+  etapa 3 —, e **a troca (RN-073) e o tamanho acrescentado num pedido
+  sugerem o preço que o modelo JÁ TEM no pedido** (`precoUnicoDoModelo`):
+  trocar o Único pelo Plus sugere R$ 79,90, e quem registra precisa corrigir
+  o valor à mão até a etapa 3; o **catálogo de revenda** (RN-109) segue
+  usando o preço pago da primeira linha de cada produto × cor — com dois
+  tamanhos de preços diferentes na mesma cor, a margem e o aviso de prejuízo
+  olham só o primeiro; a linha "💼 Atacado" da folha mostra o atacado em
+  toda visita, como sempre mostrou (agora também o do tamanho); a ficha
+  ainda não deixa DIGITAR o preço por tamanho (etapa 3); o pedido que veio
+  do catálogo já chega com o preço certo em cada linha; o PDF diz "a partir de" mas não lista o preço de cada tamanho; a
+  sacola guardada no aparelho antes da entrega é recalculada pela vitrine de
+  hoje; a ficha da peça ainda não
   mostra o preço por tamanho (mudar o varejo do modelo ali não mexe no
   próprio dos tamanhos, e o envio manda cada um certo); **soltar o vínculo
   com a Nuvemshop (conferência, desfazer importação, religar) NÃO apaga o

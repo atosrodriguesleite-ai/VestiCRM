@@ -1,3 +1,4 @@
+import { precoProprioValido } from "@/lib/preco-por-tamanho";
 import { lerEnquadramento } from "@/lib/enquadramento";
 import { ExternalLink, QrCode } from "lucide-react";
 import { gruposParaSeparar, donoDoEstoque, donoDoPreco } from "@/lib/estoque/dono-do-estoque";
@@ -143,6 +144,14 @@ export default async function ProductsPage() {
       sku: v.sku,
       // RN-059: o código de barras da etiqueta (nasce no banco com a variação)
       barcode: v.barcode,
+      // RN-118: o preço PRÓPRIO do tamanho (nulo = segue o modelo). É o que o
+      // catálogo cobra por ele — a ficha precisa mostrar
+      precoProprio: {
+        varejo: precoProprioValido(v.retailPrice) ? v.retailPrice : null,
+        atacado: precoProprioValido(v.wholesalePrice) ? v.wholesalePrice : null,
+      },
+      // ligado à Nuvemshop: o preço dele muda lá (a sincronização traz)
+      naNuvemshop: !!v.nuvemshopId,
       dono: donoDoEstoque({ nuvemshopId: v.nuvemshopId, product: { jueriId: p.jueriId } }),
       // RN-053: a baixa desta peça ainda não foi confirmada pela Nuvemshop
       envioPendente: envioPendente.has(v.id),

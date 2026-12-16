@@ -49,6 +49,8 @@ import { avancarFunil } from "@/lib/funil-auto";
 import { naEtapaViva } from "@/lib/funil/etapa-viva";
 import { notifyNovoPedido } from "@/lib/notify";
 import { brl, formatPhone } from "@/lib/format";
+import { precosDoTamanho } from "@/lib/preco-por-tamanho";
+import { lerMensagemDePedido } from "@/lib/catalogo/ler-mensagem";
 import { acharVariacao } from "@/lib/cor-da-peca";
 import { sincronizarPedidoSemQuebrar } from "@/lib/financeiro/porta-vendas";
 import {
@@ -410,6 +412,8 @@ export async function POST(req: NextRequest) {
       }. O pedido foi gravado pelo valor de AGORA — confirme com a cliente antes de cobrar.`
     : null;
 
+  // (o aviso do TOTAL que não bate é decidido mais abaixo, com o subtotal)
+
   // Catálogo de CAMPANHA: o desconto é da loja e recalculado AQUI — só vale
   // se a campanha existe, está ativa e o produto faz parte dela
   const promo = input.promo
@@ -516,6 +520,9 @@ export async function POST(req: NextRequest) {
     const fotoItem =
       product.images.find((im) => corIgual(im.color, variant.color)) ??
       product.images[0];
+    // O PREÇO É O DO TAMANHO (RN-118): o próprio da variação quando existe,
+    // senão o do modelo — a MESMA conta que a vitrine fez para mostrar
+    const precoDaLinha = promoPrice(product.id, precoVitrine(precosDoTamanho(product, variant)));
     lines.push({
       productId: product.id,
       variantId: variant.id,
@@ -527,8 +534,8 @@ export async function POST(req: NextRequest) {
       quantity: item.quantity,
       // preço vigente no catálogo (com o desconto da campanha, se houver);
       // round2: 3 × 19,90 em float dá 59.699999… — o gravado tem que ser 59,70
-      unitPrice: promoPrice(product.id, precoVitrine(product)),
-      total: round2(item.quantity * promoPrice(product.id, precoVitrine(product))),
+      unitPrice: precoDaLinha,
+      total: round2(item.quantity * precoDaLinha),
       product: { sobEncomenda: product.sobEncomenda, category: product.category, jueriId: product.jueriId },
     });
   }
@@ -553,6 +560,28 @@ export async function POST(req: NextRequest) {
   // e o valor gravado tem que bater com o que a cliente vê e paga
   const subtotal = round2(lines.reduce((a, l) => a + l.total, 0));
   const totalPieces = lines.reduce((a, l) => a + l.quantity, 0);
+
+  // O TOTAL DA MENSAGEM NÃO BATE COM O GRAVADO? O PEDIDO ENTRA E A LOJA É
+  // AVISADA (RN-118, achado da revisão). A mensagem do WhatsApp foi montada
+  // pela tela da cliente, com os preços que ELA viu; o pedido é gravado pelo
+  // preço do servidor (RN-009). Página aberta antes de um preço mudar — ou o
+  // pedido que ficou na fila do aparelho (RN-010) — chegava com dois totais
+  // diferentes e nada dizia. Recusar perderia o pedido; calar faria a loja
+  // cobrar um valor que a cliente não viu. A campanha que mudou já tem o
+  // aviso dela, mais específico.
+  let avisoDoTotal: string | null = null;
+  if (!avisoDeMudanca) {
+    let visto: number | null = null;
+    try {
+      visto = lerMensagemDePedido(input.message ?? "").totalValor;
+    } catch {
+      visto = null;
+    }
+    if (visto !== null && Math.abs(visto - subtotal) > 0.01) {
+      const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
+      avisoDoTotal = `⚠️ O total que a cliente viu na tela (${brl(visto)}) é diferente do valor gravado (${brl(subtotal)}): algum preço mudou entre ela abrir o catálogo e enviar. O pedido foi gravado pelo preço de AGORA — confirme com a cliente antes de cobrar.`;
+    }
+  }
 
   // REGRA DE COMISSÃO da loja: QUEM MANDA O LINK LEVA A VENDA — e SÓ ele.
   // A cliente chega no WhatsApp, a vendedora manda o link dela, a cliente
@@ -957,6 +986,7 @@ export async function POST(req: NextRequest) {
           ? [`🏷 Link da campanha “${campanha.name}” — ${condicoes.desconto}% de desconto já aplicado.`]
           : []),
         ...(avisoDeMudanca ? [avisoDeMudanca] : []),
+        ...(avisoDoTotal ? [avisoDoTotal] : []),
         ...(faltas.length
           ? [`⚠️ Sem estoque para parte do pedido — ${textoDaFalta(faltas)}.`]
           : []),
@@ -972,6 +1002,7 @@ export async function POST(req: NextRequest) {
           create: [
             { type: "CRIADO", description: "Pedido recebido pelo catálogo público" },
             ...(avisoDeMudanca ? [{ type: "NOTA" as const, description: avisoDeMudanca }] : []),
+            ...(avisoDoTotal ? [{ type: "NOTA" as const, description: avisoDoTotal }] : []),
             ...(notaComissao ? [{ type: "NOTA" as const, description: notaComissao }] : []),
           // a peça acabou entre montar o carrinho e enviar: a loja precisa
           // saber ANTES de cobrar, para combinar troca/reposição

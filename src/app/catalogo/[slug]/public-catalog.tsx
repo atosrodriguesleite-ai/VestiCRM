@@ -25,6 +25,7 @@ import {
 import { makeSwatch } from "@/lib/color";
 import { temaDoCatalogo } from "@/lib/catalogo/tema";
 import { faltaParaOMinimo } from "@/lib/catalogo/tabelas-de-preco";
+import { precoDoCard, precoNoCard, valorDaLinha } from "@/lib/preco-por-tamanho";
 import { contar, UNIDADE_PADRAO, type Unidade } from "@/lib/catalogo/unidade";
 import { CAMPOS_DO_PEDIDO, type ConfigCampo } from "@/lib/catalogo/campos-do-pedido";
 import {
@@ -110,7 +111,16 @@ export type CatalogProduct = {
   // `disponivel` = QUANTAS há daquela cor × tamanho (RN-067): a quantidade
   // da vitrine para nesse teto. "Tem/não tem" é derivado daqui, uma vez só
   // (dois campos para o mesmo fato desencontram — achado da revisão)
-  variants: { color: string; size: string; disponivel: number }[];
+  // `preco`/`precoCheio`/`atacado` (RN-118): o preço PRÓPRIO do tamanho
+  // nesta visita, já decidido no servidor — só vêm quando diferem do modelo
+  variants: {
+    color: string;
+    size: string;
+    disponivel: number;
+    preco?: number;
+    precoCheio?: number;
+    atacado?: number;
+  }[];
 };
 
 /* nome da cor → bolinha do catálogo: a cor cadastrada pela LOJA manda.
@@ -133,8 +143,30 @@ type CardItem = {
   key: string;
   product: CatalogProduct;
   color: string;
-  sizes: { size: string; available: boolean; disponivel: number }[];
+  sizes: {
+    size: string;
+    available: boolean;
+    disponivel: number;
+    preco?: number;
+    precoCheio?: number;
+    atacado?: number;
+  }[];
 };
+
+/*
+ * PREÇO POR TAMANHO (RN-118). O card é produto × cor, e cada tamanho pode ter
+ * o preço dele. Três contas, todas da lib pura (a porta do pedido refaz tudo
+ * no servidor, RN-009):
+ *  - quanto custa UM tamanho;
+ *  - quanto vale a linha da sacola (cada tamanho pelo preço dele);
+ *  - o que o card anuncia ("a partir de" o menor disponível, quando variam).
+ */
+const precoDoTam = (card: CardItem, size: string) =>
+  precoNoCard(precoDe(card.product), card.sizes, size);
+const valorDoCard = (card: CardItem, sizes: Record<string, number>) =>
+  valorDaLinha(precoDe(card.product), card.sizes, sizes);
+const anuncioDoCard = (card: CardItem) =>
+  precoDoCard(precoDe(card.product), card.sizes, card.product.originalRetailPrice);
 
 type Cart = Record<string, Record<string, number>>; // key -> size -> qty
 type EventoDaVitrine = Parameters<CatalogTracker["track"]>[0];
@@ -737,7 +769,7 @@ export function PublicCatalog({
           color: card.color,
           size,
           qty: q,
-          price: precoDe(card.product),
+          price: precoDoTam(card, size),
         }));
     });
 
@@ -777,7 +809,7 @@ export function PublicCatalog({
   const totalPieces = Object.values(cart).reduce((a, s) => a + sum(s), 0);
   const totalValue = Object.entries(cart).reduce((acc, [key, sizes]) => {
     const card = allCards.find((c) => c.key === key);
-    return card ? acc + sum(sizes) * precoDe(card.product) : acc;
+    return card ? acc + valorDoCard(card, sizes) : acc;
   }, 0);
 
   useEffect(() => {
@@ -950,9 +982,11 @@ export function PublicCatalog({
     const teto = card.sizes.find((s) => s.size === size)?.disponivel ?? 0;
     const ordem = card.sizes.map((s) => s.size);
     const proximo = ajustarTamanhoNaSacola(cart, card.key, size, qty, teto, ordem);
-    const price = precoDe(card.product);
     const antes = cart[card.key] ? sum(cart[card.key]) : 0;
     const depois = proximo[card.key] ? sum(proximo[card.key]) : 0;
+    // em dinheiro, cada tamanho pelo preço dele (RN-118)
+    const valorAntes = valorDoCard(card, cart[card.key] ?? {});
+    const valorDepois = valorDoCard(card, proximo[card.key] ?? {});
     // o ajuste de OUTRA peça que ainda esperava sai antes deste começar
     if (ajusteRef.current && ajusteRef.current.chave !== card.key) registrarAjuste();
     const qtyAntes = ajusteRef.current?.qtyAntes ?? antes;
@@ -967,7 +1001,7 @@ export function PublicCatalog({
         category: card.product.category,
         color: card.color,
         size: Object.keys(proximo[card.key] ?? {}).join(","),
-        value: totalValue - antes * price + depois * price,
+        value: totalValue - valorAntes + valorDepois,
         meta: { sacola: fotoDaSacola(proximo) },
       },
       timer: setTimeout(registrarAjuste, 1200),
@@ -988,10 +1022,11 @@ export function PublicCatalog({
       const cabe = limitarQuantidade(qty, teto);
       if (cabe > 0) clean[size] = cabe;
     }
-    const price = precoDe(sheet.product);
     const prevQty = cart[sheet.key] ? sum(cart[sheet.key]) : 0;
     const newQty = sum(clean);
-    const newTotal = totalValue - prevQty * price + newQty * price;
+    // cada tamanho pelo preço dele (RN-118)
+    const newTotal =
+      totalValue - valorDoCard(sheet, cart[sheet.key] ?? {}) + valorDoCard(sheet, clean);
     const proximoCart = { ...cart };
     if (Object.keys(clean).length) proximoCart[sheet.key] = clean;
     else delete proximoCart[sheet.key];
@@ -1103,7 +1138,7 @@ export function PublicCatalog({
           .map(([t, n]) => `${t} ×${n}`)
           .join(", ");
         // loja sem cores: a mensagem também não fala em cor
-        msg += `• ${c.product.name}${hideColors ? "" : ` ${c.color}`} — ${sizeStr}  (${contar(q, c.product.unidade)} · ${fmt(q * precoDe(c.product))})\n`;
+        msg += `• ${c.product.name}${hideColors ? "" : ` ${c.color}`} — ${sizeStr}  (${contar(q, c.product.unidade)} · ${fmt(valorDoCard(c, sizes))})\n`;
       }
       msg += "\n";
     }
@@ -1335,7 +1370,20 @@ export function PublicCatalog({
    * O CARD DA PEÇA — um desenho só, usado pelas seções e pela lupa.
    * Duplicar o card era garantir que um dia os dois ficariam diferentes.
    */
+  // a folha aberta: o que o cabeçalho anuncia (RN-118) — no varejo/tabela da
+  // visita e na linha do atacado, cada um pelo menor preço disponível
+  const anuncioDaFolha = sheet
+    ? anuncioDoCard(sheet)
+    : { preco: 0, cheio: null, varia: false };
+  const atacadoDaFolha = sheet
+    ? precoDoCard(
+        sheet.product.wholesalePrice,
+        sheet.sizes.map((t) => ({ size: t.size, available: t.available, preco: t.atacado }))
+      )
+    : { preco: 0, cheio: null, varia: false };
+
   const desenharCard = (card: CardItem) => {
+    const anuncio = anuncioDoCard(card);
     const inCart = cart[card.key] ? sum(cart[card.key]) : 0;
     const soldOut = card.sizes.every((s) => !s.available);
     return (
@@ -1399,15 +1447,24 @@ export function PublicCatalog({
             </>
           )}
           <p className="text-[15px] font-bold m-0" style={{ color: T.primary }}>
-            {oferta && card.product.originalRetailPrice ? (
+            {/* tamanhos com preços diferentes (RN-118): o card anuncia o
+                menor entre os disponíveis, e DIZ que é "a partir de" */}
+            {anuncio.varia && (
+              // linha própria: no card de duas colunas do celular, ao lado
+              // do preço ele empurrava a unidade para a linha de baixo
+              <small className="block text-[11px] font-medium leading-tight" style={{ color: T.muted }}>
+                a partir de
+              </small>
+            )}
+            {oferta && anuncio.cheio ? (
               <>
                 <s className="text-[12px] font-medium mr-1.5" style={{ color: T.muted }}>
-                  {fmt(card.product.originalRetailPrice)}
+                  {fmt(anuncio.cheio)}
                 </s>
-                {fmt(precoDe(card.product))}
+                {fmt(anuncio.preco)}
               </>
             ) : (
-              fmt(precoDe(card.product))
+              fmt(anuncio.preco)
             )}{" "}
             <small className="text-[11px] font-medium" style={{ color: T.muted }}>
               / {card.product.unidade.singular}
@@ -2033,12 +2090,17 @@ export function PublicCatalog({
                 </p>
               )}
               <p className="text-xl font-extrabold my-3.5" style={{ color: T.primary }}>
-                {oferta && sheet.product.originalRetailPrice ? (
+                {anuncioDaFolha.varia && (
+                  <small className="text-xs font-medium mr-1.5" style={{ color: T.muted }}>
+                    a partir de
+                  </small>
+                )}
+                {oferta && anuncioDaFolha.cheio ? (
                   <>
                     <s className="text-sm font-medium mr-2" style={{ color: T.muted }}>
-                      {fmt(sheet.product.originalRetailPrice)}
+                      {fmt(anuncioDaFolha.cheio)}
                     </s>
-                    {fmt(precoDe(sheet.product))}{" "}
+                    {fmt(anuncioDaFolha.preco)}{" "}
                     <span
                       className="align-middle ml-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
                       style={{ background: T.primary, color: T.secondary }}
@@ -2047,7 +2109,7 @@ export function PublicCatalog({
                     </span>
                   </>
                 ) : (
-                  fmt(precoDe(sheet.product))
+                  fmt(anuncioDaFolha.preco)
                 )}{" "}
                 <small className="text-xs font-medium" style={{ color: T.muted }}>/ {sheet.product.unidade.singular}</small>
               </p>
@@ -2064,7 +2126,8 @@ export function PublicCatalog({
                 )}
               {sheet.product.wholesalePrice > 0 && sheet.product.minQuantity > 1 && (
                 <p className="text-xs font-semibold -mt-2 mb-3.5" style={{ color: T.muted }}>
-                  💼 Atacado: {fmt(sheet.product.wholesalePrice)} / {sheet.product.unidade.singular} a partir de {contar(sheet.product.minQuantity, sheet.product.unidade)}
+                  💼 Atacado: {atacadoDaFolha.varia ? "desde " : ""}
+                  {fmt(atacadoDaFolha.preco)} / {sheet.product.unidade.singular} a partir de {contar(sheet.product.minQuantity, sheet.product.unidade)}
                 </p>
               )}
               <p className="text-[11px] uppercase font-bold mb-2.5" style={{ color: T.muted, letterSpacing: ".14em" }}>
@@ -2080,6 +2143,9 @@ export function PublicCatalog({
                       disponivel={disponivel}
                       qty={atual}
                       cores={T}
+                      // o preço do tamanho só aparece quando os tamanhos
+                      // desta cor custam diferente (RN-118)
+                      preco={anuncioDaFolha.varia ? fmt(precoDoTam(sheet, size)) : undefined}
                       onChange={(proxima) => {
                         t({
                           type: proxima > atual && atual === 0 ? "size_select" : "qty_change",
@@ -2235,7 +2301,7 @@ export function PublicCatalog({
                             </p>
                             <div className="flex justify-between items-center mt-[7px]">
                               <span className="font-bold text-sm" style={{ color: T.primary }}>
-                                {fmt(q * precoDe(c.product))}
+                                {fmt(valorDoCard(c, sizes))}
                               </span>
                               <span className="flex items-center gap-3.5">
                               <button
@@ -2260,7 +2326,7 @@ export function PublicCatalog({
                                     category: c.product.category,
                                     color: c.color,
                                     qty: q,
-                                    value: totalValue - q * precoDe(c.product),
+                                    value: totalValue - valorDoCard(c, sizes),
                                     meta: { sacola: fotoDaSacola(semEsse) },
                                   });
                                   setCart((prev) => {
@@ -2291,6 +2357,7 @@ export function PublicCatalog({
                                       disponivel={sz.disponivel}
                                       qty={sizes[sz.size] ?? 0}
                                       cores={T}
+                                      preco={anuncioDoCard(c).varia ? fmt(precoDoTam(c, sz.size)) : undefined}
                                       onChange={(proxima) => ajustarNaSacola(c, sz.size, proxima)}
                                     />
                                   ))}

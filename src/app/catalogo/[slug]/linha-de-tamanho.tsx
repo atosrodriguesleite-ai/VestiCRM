@@ -27,7 +27,13 @@ export function LinhaDeTamanho({
   qty,
   cores,
   onChange,
+  preco,
 }: {
+  /**
+   * O preço DESTE tamanho, já formatado (RN-118). Só vem quando os tamanhos
+   * da peça custam diferente — com preço único, quem diz é o cabeçalho.
+   */
+  preco?: string;
   size: string;
   disponivel: number;
   qty: number;
@@ -47,6 +53,15 @@ export function LinhaDeTamanho({
     >
       <span className="font-bold text-[15px] min-w-[46px]">
         {size}
+        {preco && (
+          <small
+            className="block text-[12px] font-bold whitespace-nowrap"
+            style={{ color: cores.primary }}
+            data-testid="preco-do-tamanho"
+          >
+            {preco}
+          </small>
+        )}
         {!available && (
           <small className="block text-[10px] font-semibold" style={{ color: "#B33939" }}>
             esgotado

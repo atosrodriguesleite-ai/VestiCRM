@@ -82,6 +82,9 @@ const patchSchema = z.object({
     )
     .optional(),
   removeVariantIds: z.array(z.string()).optional(),
+  // RN-118: devolve ao preço do MODELO os tamanhos com preço próprio que são
+  // só daqui (o do tamanho ligado à Nuvemshop muda lá, e a sincronização traz)
+  limparPrecosDeTamanho: z.literal(true).optional(),
 });
 
 // a transação da ficha tem teto de 30s (fotos em data-URL): a função tem
@@ -132,6 +135,8 @@ export async function PATCH(
       variantStocks,
       addVariants,
       removeVariantIds,
+      // fora do `data`: não é coluna do produto (RN-118, tratado na transação)
+      limparPrecosDeTamanho,
       ...data
     } = parsed.data;
 
@@ -283,6 +288,37 @@ export async function PATCH(
         await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${product.id} FOR UPDATE`;
         // RN-050: a conferência de quem segura a variação vem ANTES de
         // qualquer escrita — a recusa não joga fora fotos já gravadas
+        // RN-118: os tamanhos só daqui voltam ao preço do modelo. Sob a trava
+        // do produto (acima), com registro de quem fez e o que havia
+        if (limparPrecosDeTamanho) {
+          const comPreco = await tx.productVariant.findMany({
+            where: {
+              productId: product.id,
+              nuvemshopId: null,
+              OR: [{ retailPrice: { not: null } }, { wholesalePrice: { not: null } }],
+            },
+            select: { id: true, color: true, size: true, retailPrice: true, wholesalePrice: true },
+          });
+          if (comPreco.length) {
+            await tx.productVariant.updateMany({
+              where: { id: { in: comPreco.map((v) => v.id) } },
+              data: { retailPrice: null, wholesalePrice: null },
+            });
+            await tx.commEvent.create({
+              data: {
+                companyId: user.companyId,
+                direction: "OUT",
+                type: "produtos.preco-de-tamanho-removido",
+                status: "OK",
+                payload: JSON.stringify({
+                  por: { id: user.id, nome: user.name },
+                  produto: { id: product.id, nome: product.name },
+                  tamanhos: comPreco,
+                }),
+              },
+            });
+          }
+        }
         let aviso: string | null = null;
         if (removeVariantIds?.length) {
           const r = await conferirRemocaoDeVariacoes(

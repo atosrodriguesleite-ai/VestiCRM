@@ -12,6 +12,7 @@ import {
 } from "@/lib/catalogo/condicoes-da-campanha";
 import { modoValido, tabelaNoTexto } from "@/lib/catalogo/tabelas-de-preco";
 import { catalogPrice } from "@/lib/orders";
+import { precosDoTamanho } from "@/lib/preco-por-tamanho";
 import { phoneMatchVariants, normalizePhone } from "@/lib/intake";
 import {
   candidatosDaLinha,
@@ -115,7 +116,11 @@ export async function POST(req: NextRequest) {
         category: true,
         sobEncomenda: true,
         jueriId: true,
-        variants: { select: { id: true, color: true, size: true, stock: true } },
+        variants: {
+          // o preço próprio do tamanho (RN-118) viaja junto: a linha colada
+          // vale o que o catálogo cobrou por AQUELE tamanho
+          select: { id: true, color: true, size: true, stock: true, retailPrice: true, wholesalePrice: true },
+        },
       },
     });
     const catsSobEncomenda = await categoriasSobEncomenda(user.companyId);
@@ -166,7 +171,10 @@ export async function POST(req: NextRequest) {
           tamanho: t.tamanho,
           quantidade: t.quantidade,
           // PREÇO SEMPRE DO NOSSO CADASTRO — o valor do texto é só conferência
-          unitPrice: precoComDesconto(catalogPrice(produto, modoPreco), descontoDaMensagem),
+          unitPrice: precoComDesconto(
+            catalogPrice(precosDoTamanho(produto, variante), modoPreco),
+            descontoDaMensagem
+          ),
           estoque: variante?.stock ?? null,
           problema: variante
             ? variante.stock < t.quantidade &&

@@ -95,6 +95,9 @@ export type ProductItem = {
     dono: DonoExterno | null;
     /** RN-053: baixa ainda não confirmada pela Nuvemshop (⚠️ na linha) */
     envioPendente?: boolean;
+    /** RN-118: o preço próprio deste tamanho (nulo = segue o modelo) — é o que o catálogo cobra */
+    precoProprio?: { varejo: number | null; atacado: number | null };
+    naNuvemshop?: boolean;
   }[];
 };
 
@@ -1438,6 +1441,7 @@ function ProductDetailModal({
 
             <div>
               <label className={label}>Grade e estoque (cor · tamanho)</label>
+              <PrecosPorTamanho product={product} onMudou={onClose} />
               {product.variants.some((v) => v.dono) && (
                 <p className="mb-1.5 text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2 py-1.5">
                   🔒 O estoque das variações com cadeado é da{" "}
@@ -1491,6 +1495,22 @@ function ProductDetailModal({
                         title="SKU da variação — usado pra vincular com a loja online (Nuvemshop)"
                         className="w-24 rounded-lg border border-gray-200 px-2 py-1 text-[11px] outline-none focus:border-brand-400"
                       />
+                      {(v.precoProprio?.varejo || v.precoProprio?.atacado) && (
+                        // RN-118: este tamanho tem preço próprio — é o que o
+                        // catálogo cobra por ele, não o preço do modelo
+                        <span
+                          data-testid="preco-proprio"
+                          className="rounded-full bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-100 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0"
+                          title="Preço próprio deste tamanho: é o que o catálogo cobra por ele, no lugar do preço do modelo"
+                        >
+                          {[
+                            v.precoProprio?.varejo ? `varejo ${brl(v.precoProprio.varejo)}` : null,
+                            v.precoProprio?.atacado ? `atacado ${brl(v.precoProprio.atacado)}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
                       {etiquetas && v.barcode && (
                         // RN-059: o código que sai na etiqueta (só leitura; nunca muda)
                         <span
@@ -2502,5 +2522,86 @@ function NewProductModal({
         </button>
       </form>
     </div></Portal>
+  );
+}
+
+
+/**
+ * O AVISO DO PREÇO POR TAMANHO NA FICHA (RN-118).
+ *
+ * O catálogo cobra o preço PRÓPRIO do tamanho quando ele existe. Esse preço
+ * entra pela sincronização da Nuvemshop (lá cada variação tem o dela) e
+ * ninguém o via aqui: a loja mudava o preço do modelo e o catálogo seguia
+ * cobrando outro número num dos tamanhos, sem pista do porquê (achado da
+ * revisão). A ficha DIZ quais tamanhos têm preço próprio e dá o caminho:
+ *  - tamanho ligado à Nuvemshop: o preço muda LÁ (a sincronização traz);
+ *  - tamanho só daqui: o botão o devolve ao preço do modelo.
+ */
+function PrecosPorTamanho({ product, onMudou }: { product: ProductItem; onMudou: () => void }) {
+  const router = useRouter();
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+  const comPreco = product.variants.filter((v) => v.precoProprio?.varejo || v.precoProprio?.atacado);
+  if (comPreco.length === 0) return null;
+  const soDaqui = comPreco.filter((v) => !v.naNuvemshop);
+  const deLa = comPreco.length - soDaqui.length;
+  async function limpar() {
+    if (
+      !window.confirm(
+        `Voltar ${soDaqui.length === 1 ? "o tamanho" : `os ${soDaqui.length} tamanhos`} ao preço do modelo? O catálogo passa a cobrar o preço da peça por ${soDaqui.length === 1 ? "ele" : "eles"}.`
+      )
+    )
+      return;
+    setSalvando(true);
+    setErro("");
+    try {
+      const r = await fetch(`/api/products/${product.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ limparPrecosDeTamanho: true }),
+      });
+      if (!r.ok) {
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
+        setErro(j.error ?? "Não deu para salvar. Tente de novo.");
+        return;
+      }
+      // a lista é recarregada e a ficha fecha: aberta, ela seguiria
+      // mostrando o preço que acabou de sair
+      router.refresh();
+      onMudou();
+    } catch {
+      setErro("Sem conexão. Tente de novo.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+  return (
+    <div
+      data-testid="aviso-preco-por-tamanho"
+      className="mb-1.5 text-[11px] text-violet-900 bg-violet-50 border border-violet-100 rounded-lg px-2 py-1.5"
+    >
+      💲 {comPreco.length === 1 ? "1 tamanho tem" : `${comPreco.length} tamanhos têm`} preço próprio
+      (marcado na linha): é o que o catálogo cobra por {comPreco.length === 1 ? "ele" : "eles"}, no
+      lugar do preço da peça.
+      {deLa > 0 && " O preço do tamanho ligado à Nuvemshop muda lá — a sincronização traz para cá."}
+      {soDaqui.length > 0 && (
+        <>
+          {" "}
+          <button
+            type="button"
+            onClick={limpar}
+            disabled={salvando}
+            className="underline font-semibold disabled:opacity-50"
+          >
+            {salvando
+              ? "Salvando…"
+              : deLa > 0
+                ? "Voltar ao preço da peça os que são só daqui"
+                : "Voltar todos ao preço da peça"}
+          </button>
+        </>
+      )}
+      {erro && <span className="block text-rose-700 mt-1">{erro}</span>}
+    </div>
   );
 }

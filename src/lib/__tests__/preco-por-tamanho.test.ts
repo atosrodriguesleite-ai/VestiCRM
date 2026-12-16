@@ -5,9 +5,16 @@ import {
   mesmoPreco,
   precoDaMaioria,
   precoDoTamanho,
+  precoDoCard,
+  precoNoCard,
+  precosDoTamanho,
   precosParaEnviar,
+  valorDaLinha,
   type VariacaoParaConciliar,
 } from "../preco-por-tamanho";
+import { precosDoTamanhoNaVitrine } from "../catalogo/preco-na-vitrine";
+import { cardsDaPeca } from "../catalogo/secoes";
+import { catalogPrice } from "../orders";
 
 /**
  * RN-118 · PREÇO PRÓPRIO POR TAMANHO. O caso que criou a regra (Entre Linhas,
@@ -175,5 +182,113 @@ describe("precosParaEnviar: cada variação vinculada vai com o preço DELA", ()
 
   it("variação sem vínculo, ou sem produto de lá conhecido, não vai", () => {
     expect(precosParaEnviar({ ...produto, nuvemshopId: null }).map((e) => e.variantId)).toEqual(["plus"]);
+  });
+});
+
+/* ---- ETAPA 2: o catálogo mostra e cobra por tamanho ---------------------- */
+
+describe("precosDoTamanho: varejo e atacado, cada um pela régua do tamanho", () => {
+  const modelo = { retailPrice: 79.9, wholesalePrice: 50 };
+
+  it("sem preço próprio, os dois são os do modelo", () => {
+    expect(precosDoTamanho(modelo, { retailPrice: null, wholesalePrice: null })).toEqual(modelo);
+    expect(precosDoTamanho(modelo, null)).toEqual(modelo);
+  });
+
+  it("próprio só no varejo: o atacado segue o modelo (e vice-versa)", () => {
+    expect(precosDoTamanho(modelo, { retailPrice: 89.9 })).toEqual({ retailPrice: 89.9, wholesalePrice: 50 });
+    expect(precosDoTamanho(modelo, { wholesalePrice: 60 })).toEqual({ retailPrice: 79.9, wholesalePrice: 60 });
+  });
+
+  it("zero nunca é preço próprio — o tamanho não sai de graça", () => {
+    expect(precosDoTamanho(modelo, { retailPrice: 0, wholesalePrice: 0 })).toEqual(modelo);
+  });
+
+  it("a escolha varejo × atacado é a de sempre, olhando o preço DO TAMANHO", () => {
+    const plus = precosDoTamanho(modelo, { retailPrice: 89.9, wholesalePrice: 60 });
+    expect(catalogPrice(plus, "VAREJO")).toBe(89.9);
+    expect(catalogPrice(plus, "ATACADO")).toBe(60);
+    // modelo sem atacado e tamanho sem atacado próprio: cai no varejo DO TAMANHO
+    expect(catalogPrice(precosDoTamanho({ retailPrice: 79.9, wholesalePrice: 0 }, { retailPrice: 89.9 }), "ATACADO")).toBe(89.9);
+  });
+});
+
+describe("precosDoTamanhoNaVitrine: só viaja o que difere do modelo", () => {
+  const modelo = { retailPrice: 79.9, wholesalePrice: 50 };
+  const cheio = { modo: "VAREJO", comDesconto: (v: number) => v, temDesconto: false };
+
+  it("loja sem preço por tamanho não ganha campo nenhum", () => {
+    expect(precosDoTamanhoNaVitrine(modelo, { retailPrice: null, wholesalePrice: null }, cheio)).toEqual({});
+    // próprio IGUAL ao do modelo também não viaja
+    expect(precosDoTamanhoNaVitrine(modelo, { retailPrice: 79.9 }, cheio)).toEqual({});
+  });
+
+  it("o Plus viaja com o preço dele", () => {
+    expect(precosDoTamanhoNaVitrine(modelo, { retailPrice: 89.9 }, cheio)).toEqual({ preco: 89.9 });
+  });
+
+  it("no modo ATACADO o varejo próprio não muda o preço da visita", () => {
+    expect(precosDoTamanhoNaVitrine(modelo, { retailPrice: 89.9 }, { ...cheio, modo: "ATACADO" })).toEqual({});
+    expect(
+      precosDoTamanhoNaVitrine(modelo, { wholesalePrice: 60 }, { ...cheio, modo: "ATACADO" })
+    ).toEqual({ preco: 60, atacado: 60 });
+  });
+
+  it("com desconto: o preço vai descontado e o cheio vai junto, para riscar", () => {
+    const dezPorCento = (v: number) => Math.round(v * 0.9 * 100) / 100;
+    expect(
+      precosDoTamanhoNaVitrine(modelo, { retailPrice: 89.9 }, { modo: "VAREJO", comDesconto: dezPorCento, temDesconto: true })
+    ).toEqual({ preco: 80.91, precoCheio: 89.9 });
+  });
+});
+
+describe("o card: quanto custa cada tamanho, quanto vale a linha e o que ele anuncia", () => {
+  const unico = { size: "Único", available: true };
+  const plus = { size: "Plus", available: true, preco: 89.9, precoCheio: 99.9 };
+
+  it("precoNoCard: o próprio quando veio, senão o do modelo; tamanho desconhecido vale o modelo", () => {
+    expect(precoNoCard(79.9, [unico, plus], "Único")).toBe(79.9);
+    expect(precoNoCard(79.9, [unico, plus], "Plus")).toBe(89.9);
+    expect(precoNoCard(79.9, [unico, plus], "GG")).toBe(79.9);
+  });
+
+  it("valorDaLinha: cada tamanho pelo preço dele, sem centavo fantasma", () => {
+    expect(valorDaLinha(79.9, [unico, plus], { Único: 1, Plus: 2 })).toBe(259.7);
+    expect(valorDaLinha(19.9, [{ size: "P", available: true }], { P: 3 })).toBe(59.7);
+    expect(valorDaLinha(79.9, [unico, plus], { Único: 0 })).toBe(0);
+  });
+
+  it("preço único: o card diz o número, sem 'a partir de'", () => {
+    expect(precoDoCard(79.9, [unico, { size: "G", available: true }], 88)).toEqual({ preco: 79.9, cheio: 88, varia: false });
+  });
+
+  it("preços diferentes: 'a partir de' o MENOR", () => {
+    expect(precoDoCard(79.9, [unico, plus], 88)).toEqual({ preco: 79.9, cheio: 88, varia: true });
+  });
+
+  it("só o Plus disponível: anuncia o preço do Plus, não um que não dá para comprar", () => {
+    const r = precoDoCard(79.9, [{ ...unico, available: false }, plus], 88);
+    expect(r).toEqual({ preco: 89.9, cheio: 99.9, varia: false });
+  });
+
+  it("nada disponível: olha todos", () => {
+    const r = precoDoCard(79.9, [{ ...unico, available: false }, { ...plus, available: false }]);
+    expect(r).toMatchObject({ preco: 79.9, varia: true });
+  });
+
+  it("cardsDaPeca leva o preço do tamanho até o card — e não inventa campo onde não há", () => {
+    const [card] = cardsDaPeca(
+      {
+        id: "p1",
+        category: "Tops",
+        variants: [
+          { color: "Preto", size: "Único", disponivel: 3 },
+          { color: "Preto", size: "Plus", disponivel: 2, preco: 89.9 },
+        ],
+      },
+      false
+    );
+    expect(card.sizes.find((t) => t.size === "Plus")).toMatchObject({ preco: 89.9 });
+    expect(Object.keys(card.sizes.find((t) => t.size === "Único")!)).toEqual(["size", "available", "disponivel"]);
   });
 });

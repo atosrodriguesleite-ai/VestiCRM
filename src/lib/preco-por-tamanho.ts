@@ -140,3 +140,82 @@ export function precosParaEnviar(produto: {
   }
   return envios;
 }
+
+/* ---- ETAPA 2: o que o CATÁLOGO mostra e cobra por tamanho ---------------- */
+
+/**
+ * Os DOIS preços que valem para um tamanho (varejo e atacado), cada um pela
+ * régua de `precoDoTamanho`. É o que se entrega a `catalogPrice` no lugar do
+ * produto: a escolha entre varejo e atacado continua sendo a de sempre, só que
+ * olhando o preço DESTE tamanho.
+ */
+export function precosDoTamanho(
+  modelo: { retailPrice: number; wholesalePrice: number },
+  variacao: { retailPrice?: number | null; wholesalePrice?: number | null } | null | undefined
+): { retailPrice: number; wholesalePrice: number } {
+  return {
+    retailPrice: precoDoTamanho(modelo.retailPrice, variacao?.retailPrice),
+    wholesalePrice: precoDoTamanho(modelo.wholesalePrice, variacao?.wholesalePrice),
+  };
+}
+
+/** um tamanho como o card da vitrine o conhece (só o que a conta precisa) */
+export type TamanhoComPreco = { size: string; available: boolean; preco?: number; precoCheio?: number };
+
+/**
+ * O preço de UM tamanho no card: o próprio, quando o servidor mandou; senão o
+ * do modelo. Tamanho que o card não conhece (sacola velha no aparelho) vale o
+ * do modelo — e o servidor recalcula de qualquer jeito ao receber (RN-009).
+ */
+export function precoNoCard(
+  precoDoModelo: number,
+  tamanhos: TamanhoComPreco[],
+  size: string
+): number {
+  const proprio = tamanhos.find((t) => t.size === size)?.preco;
+  return precoProprioValido(proprio) ? proprio : precoDoModelo;
+}
+
+/**
+ * O preço que o CARD anuncia. Com tamanhos de preços diferentes, o card não
+ * pode dizer um número só: diz "a partir de" o MENOR — e o menor entre os
+ * tamanhos DISPONÍVEIS (anunciar R$ 79,90 com só o Plus de R$ 89,90 em
+ * estoque seria prometer um preço que a cliente não consegue comprar). Sem
+ * nenhum disponível, olha todos (o card já diz "indisponível").
+ */
+export function precoDoCard(
+  precoDoModelo: number,
+  tamanhos: TamanhoComPreco[],
+  cheioDoModelo?: number | null
+): { preco: number; cheio: number | null; varia: boolean } {
+  const base = tamanhos.some((t) => t.available) ? tamanhos.filter((t) => t.available) : tamanhos;
+  const linhas = base.map((t) => ({
+    preco: precoProprioValido(t.preco) ? t.preco : precoDoModelo,
+    cheio: precoProprioValido(t.preco) ? (t.precoCheio ?? null) : (cheioDoModelo ?? null),
+  }));
+  if (linhas.length === 0) return { preco: precoDoModelo, cheio: cheioDoModelo ?? null, varia: false };
+  const menor = linhas.reduce((a, b) => (b.preco < a.preco ? b : a));
+  return {
+    preco: menor.preco,
+    cheio: menor.cheio,
+    varia: linhas.some((l) => !mesmoPreco(l.preco, menor.preco)),
+  };
+}
+
+/**
+ * Quanto vale a linha da sacola (uma cor, vários tamanhos): cada tamanho pelo
+ * preço DELE. Em centavos inteiros por dentro, para a soma não deixar centavo
+ * fantasma (3 × 19,90 em ponto flutuante dá 59,699999…).
+ */
+export function valorDaLinha(
+  precoDoModelo: number,
+  tamanhos: TamanhoComPreco[],
+  quantidades: Record<string, number>
+): number {
+  let c = 0;
+  for (const [size, q] of Object.entries(quantidades)) {
+    if (!(q > 0)) continue;
+    c += q * Math.round(precoNoCard(precoDoModelo, tamanhos, size) * 100);
+  }
+  return c / 100;
+}
