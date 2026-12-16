@@ -1911,6 +1911,15 @@ model ProductVariant {
   color              String
   size               String
   stock              Int     @default(0)
+  /// PREÇO PRÓPRIO DESTE TAMANHO (RN-118): a exceção ao preço do modelo
+  /// (`Product.retailPrice` / `wholesalePrice`). Nulo = segue o modelo — o
+  /// caso de quase toda peça. Preenchido quando a loja cobra diferente por
+  /// tamanho ("Plus 44/48" R$ 10 mais caro). Na peça vinculada à Nuvemshop o
+  /// VAREJO próprio vem de lá (a sincronização concilia, `conciliarPrecosDeLa`)
+  /// e volta para lá variação a variação. Zero não é preço próprio: quem lê
+  /// passa por `precoDoTamanho`, que só aceita número maior que zero.
+  retailPrice        Float?
+  wholesalePrice     Float?
   /// RN-051, anti-spam do alerta de mínimo: quando esta variação foi avisada
   /// como "no mínimo". Fica preenchido até o estoque voltar acima do mínimo
   /// — aí zera, e a próxima queda avisa de novo. Uma variação não vira

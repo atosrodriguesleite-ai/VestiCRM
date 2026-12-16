@@ -275,6 +275,12 @@ export async function PATCH(
      */
     const { salvo: updated, aviso: avisoDaRemocao } = await db.$transaction(
       async (tx) => {
+        // RN-118: a ficha entra na fila do PRODUTO antes de tocar nas
+        // variações — a mesma ordem do reajuste em lote e da conciliação de
+        // preço da sincronização (produto, depois variações). Em ordens
+        // diferentes, uma segurava a variação esperando o produto e a outra o
+        // contrário, e o banco derrubava uma das duas
+        await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${product.id} FOR UPDATE`;
         // RN-050: a conferência de quem segura a variação vem ANTES de
         // qualquer escrita — a recusa não joga fora fotos já gravadas
         let aviso: string | null = null;

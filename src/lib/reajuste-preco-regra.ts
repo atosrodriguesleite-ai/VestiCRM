@@ -5,6 +5,7 @@
  * `navegador-sem-servidor.test.ts`, incidente de 17/08/2026).
  */
 import { donoDoPreco, NOME_DO_DONO, type DonoExterno } from "./estoque/dono-do-estoque";
+import { precoProprioValido } from "./preco-por-tamanho";
 
 export { donoDoPreco };
 
@@ -24,7 +25,11 @@ export { donoDoPreco };
  *    é CONTADA; valor fixo, sim, vale para ela;
  *  • peça do Jueri tem os DOIS preços lá — ficam de fora, com o motivo dito
  *    na prévia; peça da Nuvemshop tem o atacado daqui, e o VAREJO muda aqui
- *    E VAI PARA LÁ (RN-057) — a prévia diz quais vão.
+ *    E VAI PARA LÁ (RN-057) — a prévia diz quais vão;
+ *  • peça com PREÇO PRÓPRIO POR TAMANHO (RN-118): o percentual reajusta o
+ *    modelo E cada tamanho (a diferença entre eles acompanha); o valor fixo
+ *    deixa a peça de fora naquele campo, dizendo — "todas a R$ 89,90"
+ *    igualaria os tamanhos sem ninguém ter pedido.
  */
 export type CampoDePreco = "atacado" | "varejo";
 export type ModoDeReajuste = "percentual" | "fixo";
@@ -42,7 +47,15 @@ export type ProdutoParaReajuste = {
   retailPrice: number;
   nuvemshopId: string | null;
   jueriId: string | null;
-  variants: { nuvemshopId: string | null }[];
+  variants: {
+    nuvemshopId: string | null;
+    /** RN-118: só as variações com preço próprio precisam vir identificadas */
+    id?: string;
+    color?: string;
+    size?: string;
+    retailPrice?: number | null;
+    wholesalePrice?: number | null;
+  }[];
 };
 
 export type DonoDoPreco = DonoExterno | null;
@@ -91,11 +104,15 @@ export function validarReajuste(modo: ModoDeReajuste, valor: number): string | n
 }
 
 export type MudancaDeCampo = { de: number; para: number };
+/** RN-118: o preço próprio de UM tamanho que muda junto com o modelo */
+export type MudancaDeTamanho = { variantId: string; rotulo: string; campo: CampoDePreco; de: number; para: number };
 export type LinhaDoReajuste = {
   id: string;
   nome: string;
   atacado?: MudancaDeCampo;
   varejo?: MudancaDeCampo;
+  /** RN-118: os tamanhos com preço próprio que mudam (só no percentual) */
+  tamanhos?: MudancaDeTamanho[];
   /** RN-057: o varejo novo vai para a Nuvemshop também */
   espelhaVarejo?: boolean;
   /** por que algum campo ficou de fora, em português */
@@ -112,6 +129,8 @@ export type ResumoDoReajuste = {
   presos: { jueri: number };
   /** preços de varejo que mudam aqui E vão para a Nuvemshop (RN-057) */
   espelhados: number;
+  /** campos que ficaram de fora porque a peça tem preço por tamanho (valor fixo, RN-118) */
+  porTamanho: number;
 };
 
 /** Planeja o reajuste: o que muda, o que fica de fora e por quê. Puro. */
@@ -127,6 +146,7 @@ export function planejarReajuste(
     semPreco: 0,
     presos: { jueri: 0 },
     espelhados: 0,
+    porTamanho: 0,
   };
   const linhas: LinhaDoReajuste[] = [];
   for (const p of produtos) {
@@ -141,17 +161,41 @@ export function planejarReajuste(
         continue;
       }
       const atual = campo === "atacado" ? p.wholesalePrice : p.retailPrice;
+      // RN-118: os tamanhos desta peça com preço próprio NESTE campo
+      const comProprio = p.variants.filter(
+        (v) => !!v.id && precoProprioValido(campo === "atacado" ? v.wholesalePrice : v.retailPrice)
+      );
+      if (modo === "fixo" && comProprio.length > 0) {
+        linha.avisos.push(`${rotulo}: tem preço por tamanho, valor fixo igualaria todos — use percentual`);
+        resumo.porTamanho++;
+        continue;
+      }
+      const tamanhos: MudancaDeTamanho[] = [];
+      for (const v of comProprio) {
+        const de = (campo === "atacado" ? v.wholesalePrice : v.retailPrice) as number;
+        const paraDele = novoPreco(de, modo, valor);
+        // preço próprio nunca vira zero: zero quer dizer "segue o modelo"
+        if (paraDele === null || !(paraDele > 0) || paraDele === centavos(de)) continue;
+        tamanhos.push({
+          variantId: v.id!,
+          rotulo: [v.color, v.size].filter(Boolean).join(" · ") || "tamanho",
+          campo,
+          de,
+          para: paraDele,
+        });
+      }
       const para = novoPreco(atual, modo, valor);
-      if (para === null) {
+      if (para === null && tamanhos.length === 0) {
         linha.avisos.push(`${rotulo}: sem preço cadastrado, fica de fora`);
         resumo.semPreco++;
         continue;
       }
-      if (para === centavos(atual)) continue; // nada a fazer
+      const mudaModelo = para !== null && para !== centavos(atual);
+      if (!mudaModelo && tamanhos.length === 0) continue; // nada a fazer
       if (campo === "varejo" && dono.espelhaVarejo) {
         // zero iria para a loja online e a peça ficaria de graça lá
         // (achado da revisão): fica de fora, dito
-        if (!(para > 0)) {
+        if (mudaModelo && !(para! > 0)) {
           linha.avisos.push("varejo: peça da Nuvemshop não pode ficar zerada, fica de fora");
           resumo.semPreco++;
           continue;
@@ -159,9 +203,10 @@ export function planejarReajuste(
         linha.espelhaVarejo = true;
         resumo.espelhados++;
       }
-      linha[campo] = { de: atual, para };
+      if (mudaModelo) linha[campo] = { de: atual, para: para! };
+      if (tamanhos.length) linha.tamanhos = [...(linha.tamanhos ?? []), ...tamanhos];
     }
-    if (linha.atacado || linha.varejo) resumo.alterados++;
+    if (linha.atacado || linha.varejo || linha.tamanhos?.length) resumo.alterados++;
     linhas.push(linha);
   }
   return { linhas, resumo };

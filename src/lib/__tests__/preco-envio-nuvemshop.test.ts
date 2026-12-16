@@ -12,6 +12,8 @@ import { join } from "node:path";
 type Linha = { companyId: string; productId: string; tentativas: number; proximaEm: Date | null; ultimoErro: string | null };
 const fila = new Map<string, Linha>();
 const precos = new Map<string, number>();
+// RN-118: as variações vinculadas do produto, com o preço próprio de cada uma
+const variacoes = new Map<string, { id: string; retailPrice: number | null; nuvemshopId: string | null; nuvemshopProductId: string | null }[]>();
 const commEvents: { type: string; error?: string }[] = [];
 const errosDeSaude: { message: string }[] = [];
 
@@ -58,7 +60,9 @@ vi.mock("../db", () => ({
     },
     product: {
       async findUnique({ where }: { where: { id: string } }) {
-        return precos.has(where.id) ? { retailPrice: precos.get(where.id) } : null;
+        return precos.has(where.id)
+          ? { retailPrice: precos.get(where.id), nuvemshopId: null, variants: variacoes.get(where.id) ?? [] }
+          : null;
       },
     },
     commEvent: { async create({ data }: { data: { type: string; error?: string } }) { commEvents.push(data); } },
@@ -86,6 +90,8 @@ const PECA = "prod-1";
 beforeEach(() => {
   fila.clear();
   precos.clear();
+  variacoes.clear();
+  variacoes.set("prod-1", [{ id: "v1", retailPrice: null, nuvemshopId: "ns-1", nuvemshopProductId: "np-1" }]);
   commEvents.length = 0;
   errosDeSaude.length = 0;
   precos.set(PECA, 18.9);
@@ -108,9 +114,35 @@ describe("RN-057: a fila do preço", () => {
 
   it("confirmação só tira da fila quando o que chegou lá é o preço de AGORA", async () => {
     await marcarPrecoPendente(LOJA, [PECA]);
-    await confirmarEnvioDePreco(PECA, 17.5); // outro reajuste mudou o número no meio do PUT
+    await confirmarEnvioDePreco(PECA, [{ variantId: "v1", preco: 17.5 }]); // outro reajuste mudou o número no meio do PUT
     expect(fila.has(PECA)).toBe(true);
-    await confirmarEnvioDePreco(PECA, 18.9);
+    await confirmarEnvioDePreco(PECA, [{ variantId: "v1", preco: 18.9 }]);
+    expect(fila.has(PECA)).toBe(false);
+  });
+
+  it("RN-118: confere o preço de CADA variação — o tamanho com preço próprio que mudou no meio segura a fila", async () => {
+    variacoes.set(PECA, [
+      { id: "v1", retailPrice: null, nuvemshopId: "ns-1", nuvemshopProductId: "np-1" },
+      { id: "v2", retailPrice: 28.9, nuvemshopId: "ns-2", nuvemshopProductId: "np-1" },
+    ]);
+    await marcarPrecoPendente(LOJA, [PECA]);
+    // o Plus foi mandado a 26,90 e agora vale 28,90
+    await confirmarEnvioDePreco(PECA, [{ variantId: "v1", preco: 18.9 }, { variantId: "v2", preco: 26.9 }]);
+    expect(fila.has(PECA)).toBe(true);
+    // variação vinculada que ficou de fora da leva também segura
+    await confirmarEnvioDePreco(PECA, [{ variantId: "v1", preco: 18.9 }]);
+    expect(fila.has(PECA)).toBe(true);
+    await confirmarEnvioDePreco(PECA, [{ variantId: "v1", preco: 18.9 }, { variantId: "v2", preco: 28.9 }]);
+    expect(fila.has(PECA)).toBe(false);
+  });
+
+  it("RN-118: a vinculada sem produto de lá conhecido NÃO se manda — e não prende o produto na fila", async () => {
+    variacoes.set(PECA, [
+      { id: "v1", retailPrice: null, nuvemshopId: "ns-1", nuvemshopProductId: "np-1" },
+      { id: "orfa", retailPrice: null, nuvemshopId: "ns-9", nuvemshopProductId: null },
+    ]);
+    await marcarPrecoPendente(LOJA, [PECA]);
+    await confirmarEnvioDePreco(PECA, [{ variantId: "v1", preco: 18.9 }]);
     expect(fila.has(PECA)).toBe(false);
   });
 
@@ -191,7 +223,8 @@ describe("RN-057: quem grava o varejo manda para a Nuvemshop, e a sync não pass
 
   it("a sync da Nuvemshop NÃO escreve o varejo de lá em produto com preço a caminho", () => {
     const ns = ler("src/lib/nuvemshop.ts");
-    expect(ns).toContain("!precosPendentes.has(alvo.product.id)");
+    expect(ns).toContain("await conciliarPrecosDaRodada(companyId, nsId, precosVistos, precosPendentes);");
+    expect(ns).toContain("if (pendente) return;");
     // e o envio manda o preço como texto com duas casas, por variação vinculada
     expect(ns).toContain("price: preco.toFixed(2)");
     // a repesca de preço roda na MESMA rodada e trava da de estoque (nunca um 3º cron)

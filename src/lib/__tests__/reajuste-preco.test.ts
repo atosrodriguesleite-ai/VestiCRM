@@ -31,6 +31,9 @@ type LinhaDoBanco = {
 };
 const banco = new Map<string, LinhaDoBanco>();
 const variantesNuvemshop = new Set<string>();
+// RN-118: variações com preço próprio (o percentual as reajusta junto)
+type VariacaoDoBanco = { id: string; productId: string; color: string; size: string; nuvemshopId: string | null; retailPrice: number | null; wholesalePrice: number | null };
+const variacoesComPreco = new Map<string, VariacaoDoBanco>();
 const consultas: { sql: string; values: unknown[] }[] = [];
 const gravacoes: { sql: string; values: unknown[] }[] = [];
 const eventos: { companyId: string; type: string; payload: string }[] = [];
@@ -66,9 +69,12 @@ vi.mock("../db", () => ({
         },
         productVariant: {
           async findMany({ where }: { where: { productId: { in: string[] } } }) {
-            return where.productId.in
-              .filter((id) => variantesNuvemshop.has(id))
-              .map((productId) => ({ productId }));
+            return [
+              ...where.productId.in
+                .filter((id) => variantesNuvemshop.has(id))
+                .map((productId) => ({ id: `v-${productId}`, productId, color: "Preto", size: "M", nuvemshopId: "x", retailPrice: null, wholesalePrice: null })),
+              ...[...variacoesComPreco.values()].filter((v) => where.productId.in.includes(v.productId)).map((v) => ({ ...v })),
+            ];
           },
         },
         async $executeRaw(strings: TemplateStringsArray, ...values: unknown[]) {
@@ -79,6 +85,17 @@ vi.mock("../db", () => ({
           const companyId = q.values[q.values.length - 1] as string;
           const pares = q.values.slice(0, -1);
           let n = 0;
+          if (q.sql.includes('"ProductVariant"')) {
+            // RN-118: só grava a variação cujo produto é DA LOJA
+            for (let i = 0; i < pares.length; i += 2) {
+              const v = variacoesComPreco.get(pares[i] as string);
+              if (v && banco.get(v.productId)?.companyId === companyId) {
+                v[coluna] = pares[i + 1] as number;
+                n++;
+              }
+            }
+            return n;
+          }
           for (let i = 0; i < pares.length; i += 2) {
             const l = banco.get(pares[i] as string);
             if (l && l.companyId === companyId) {
@@ -191,7 +208,7 @@ describe("planejarReajuste: o que muda, o que fica de fora e por quê", () => {
     const { linhas, resumo } = planejarReajuste([peca()], ["atacado", "varejo"], "percentual", 10);
     expect(linhas[0].atacado).toEqual({ de: 79.9, para: 87.89 });
     expect(linhas[0].varejo).toEqual({ de: 129.9, para: 142.89 });
-    expect(resumo).toEqual({ total: 1, alterados: 1, semPreco: 0, presos: { jueri: 0 }, espelhados: 0 });
+    expect(resumo).toEqual({ total: 1, alterados: 1, semPreco: 0, presos: { jueri: 0 }, espelhados: 0, porTamanho: 0 });
   });
 
   it("peça da Nuvemshop: os dois mudam, e o varejo é marcado para ir para lá (RN-057)", () => {
@@ -274,6 +291,7 @@ describe("aplicarReajuste: trava por loja e categoria, reconta, grava por loja e
   beforeEach(() => {
     banco.clear();
     variantesNuvemshop.clear();
+    variacoesComPreco.clear();
     consultas.length = 0;
     gravacoes.length = 0;
     eventos.length = 0;
@@ -332,6 +350,7 @@ describe("aplicarReajuste: trava por loja e categoria, reconta, grava por loja e
       semPreco: 1,
       presos: { jueri: 2 },
       espelhados: 1,
+      porTamanho: 0,
     });
     // a fila de envio nasce na MESMA transação, e o espelho é chamado depois
     // do commit só com quem tem varejo novo na Nuvemshop
@@ -421,5 +440,64 @@ describe("a porta e a tela", () => {
     expect(tela).toContain("disabled={!!product.precoDono.varejo}");
     expect(tela).toContain("product.precoDono.atacado ? undefined : num(form.wholesalePrice)");
     expect(tela).toMatch(/retailPrice: product\.precoDono\.varejo\s*\?\s*undefined/);
+  });
+});
+
+// RN-118 (o guardião é o preco-por-tamanho.test.ts; aqui está a parte do reajuste)
+describe("RN-118: o reajuste em lote respeita o preço por tamanho", () => {
+  const comPlus = (extra: Partial<ProdutoParaReajuste> = {}) =>
+    peca({
+      retailPrice: 79.9,
+      wholesalePrice: 40,
+      variants: [
+        { id: "v-unico", color: "Preto", size: "Único", nuvemshopId: null, retailPrice: null, wholesalePrice: null },
+        { id: "v-plus", color: "Preto", size: "Plus", nuvemshopId: null, retailPrice: 89.9, wholesalePrice: null },
+      ],
+      ...extra,
+    });
+
+  it("percentual reajusta o modelo E o tamanho com preço próprio (a diferença acompanha)", () => {
+    const { linhas, resumo } = planejarReajuste([comPlus()], ["varejo"], "percentual", 10);
+    expect(linhas[0].varejo).toEqual({ de: 79.9, para: 87.89 });
+    expect(linhas[0].tamanhos).toEqual([{ variantId: "v-plus", rotulo: "Preto · Plus", campo: "varejo", de: 89.9, para: 98.89 }]);
+    expect(resumo.alterados).toBe(1);
+  });
+
+  it("o campo sem preço próprio segue como sempre (atacado só no modelo)", () => {
+    const { linhas } = planejarReajuste([comPlus()], ["atacado"], "percentual", 10);
+    expect(linhas[0].atacado).toEqual({ de: 40, para: 44 });
+    expect(linhas[0].tamanhos).toBeUndefined();
+  });
+
+  it("valor fixo NÃO iguala os tamanhos calado: a peça fica de fora naquele campo, dita", () => {
+    const { linhas, resumo } = planejarReajuste([comPlus()], ["varejo", "atacado"], "fixo", 99.9);
+    expect(linhas[0].varejo).toBeUndefined();
+    expect(linhas[0].tamanhos).toBeUndefined();
+    expect(linhas[0].avisos.join(" ")).toMatch(/preço por tamanho/);
+    expect(resumo.porTamanho).toBe(1);
+    // o atacado não tem preço próprio: o fixo vale nele
+    expect(linhas[0].atacado).toEqual({ de: 40, para: 99.9 });
+  });
+
+  it("peça Nuvemshop: tamanho que muda também vai para a fila de envio", () => {
+    const p = comPlus();
+    p.variants[1].nuvemshopId = "ns-plus";
+    const { linhas, resumo } = planejarReajuste([p], ["varejo"], "percentual", 10);
+    expect(linhas[0].espelhaVarejo).toBe(true);
+    expect(resumo.espelhados).toBe(1);
+  });
+
+  it("aplicar grava o preço próprio do tamanho, só de peça DA LOJA, e registra o antes/depois", async () => {
+    banco.set("top", { id: "top", companyId: "loja-1", category: "Tops", name: "Top Kesia", wholesalePrice: 40, retailPrice: 79.9, nuvemshopId: null, jueriId: null });
+    banco.set("alheio", { id: "alheio", companyId: "loja-2", category: "Tops", name: "Top de outra loja", wholesalePrice: 40, retailPrice: 79.9, nuvemshopId: null, jueriId: null });
+    variacoesComPreco.set("v-plus", { id: "v-plus", productId: "top", color: "Preto", size: "Plus", nuvemshopId: null, retailPrice: 89.9, wholesalePrice: null });
+    variacoesComPreco.set("v-alheia", { id: "v-alheia", productId: "alheio", color: "Preto", size: "Plus", nuvemshopId: null, retailPrice: 89.9, wholesalePrice: null });
+    await aplicarReajuste("loja-1", { categoria: "Tops", campos: ["varejo"], modo: "percentual", valor: 10 }, { id: "u1", name: "Ana" });
+    expect(banco.get("top")!.retailPrice).toBe(87.89);
+    expect(variacoesComPreco.get("v-plus")!.retailPrice).toBe(98.89);
+    expect(variacoesComPreco.get("v-alheia")!.retailPrice).toBe(89.9);
+    expect(banco.get("alheio")!.retailPrice).toBe(79.9);
+    const payload = JSON.parse(eventos[eventos.length - 1].payload);
+    expect(payload.mudancas[0].tamanhos[0]).toMatchObject({ variantId: "v-plus", de: 89.9, para: 98.89 });
   });
 });

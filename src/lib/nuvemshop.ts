@@ -28,6 +28,7 @@ import {
 } from "./nuvemshop-estoque-pendente";
 import { variacoesComEnvioPendente } from "./nuvemshop-estoque-pendente";
 import { estoqueDaSincronizacao, estoqueParaANuvemshop } from "./sob-encomenda";
+import { conciliarPrecosDeLa, mesmoPreco, precoDaMaioria, precoDoTamanho, precosParaEnviar } from "./preco-por-tamanho";
 import {
   confirmarEnvioDePreco,
   desistirDoEnvioDePreco,
@@ -860,6 +861,11 @@ export async function upsertProduct(
   // digitada diferente ("Rosa Chá" × "Rosa Cha"), criava uma variação nova
   // e o estoque ia para ela, deixando a de verdade zerada.
   const idxDoProduto = indiceDeSkusParecidos(targetVariants);
+  // RN-118: o preço que a Nuvemshop mostrou para cada variação casada nesta
+  // rodada — conciliado DEPOIS do laço, por produto daqui (gravar no modelo o
+  // preço de cada variação, uma por cima da outra, fazia valer o da última
+  // lida)
+  const precosVistos: PrecoVisto[] = [];
 
   for (const v of variants) {
     const vId = String(v.id);
@@ -960,6 +966,12 @@ export async function upsertProduct(
         }
         targetByCorTam.set(`${norm(color)}|${norm(size)}`, nova);
         ocupadas.add(nova.id);
+        precosVistos.push({
+          variantId: nova.id,
+          productId: nova.productId,
+          preco,
+          guardado: precoDoTamanho(nova.product.retailPrice, nova.retailPrice),
+        });
         if (report) report.casadas++;
         continue;
       }
@@ -1085,20 +1097,15 @@ export async function upsertProduct(
         },
       });
     }
-    // preço de varejo acompanha a loja online (o de atacado fica intacto) —
-    // salvo quando o número NOVO é o daqui e ainda está a caminho (RN-057)
-    // mesma régua de frescor do estoque: preço diferente reconfere a fila
-    if (
-      preco > 0 &&
-      alvo.product.retailPrice !== preco &&
-      !precosPendentes.has(alvo.product.id) &&
-      !(await precoPendentePorProduto(companyId, [alvo.product.id])).has(alvo.product.id)
-    ) {
-      await db.product.update({
-        where: { id: alvo.product.id },
-        data: { retailPrice: preco },
-      });
-    }
+    // preço de varejo acompanha a loja online (o de atacado fica intacto),
+    // variação a variação (RN-118): aqui só se ANOTA o que ela mostrou; quem
+    // grava é a conciliação, depois do laço, com o produto inteiro à vista
+    precosVistos.push({
+      variantId: alvo.id,
+      productId: alvo.product.id,
+      preco,
+      guardado: precoDoTamanho(alvo.product.retailPrice, alvo.retailPrice),
+    });
     // peso para frete (módulo Envios): entra sozinho da Nuvemshop, mas NUNCA
     // sobrescreve um peso já preenchido (à mão ou em sync anterior)
     const pesoNs = num(v.weight);
@@ -1113,6 +1120,8 @@ export async function upsertProduct(
   }
   if (report) report.pendencias.push(...pendenciasDoLaco);
   else await registrarPendenciasAvulsas(companyId, pendenciasDoLaco);
+
+  await conciliarPrecosDaRodada(companyId, nsId, precosVistos, precosPendentes);
 
   // modo 1↔1: mantém também os dados do produto sincronizados
   if (um2um) {
@@ -1162,6 +1171,113 @@ export async function upsertProduct(
   return null;
 }
 
+type PrecoVisto = {
+  variantId: string;
+  productId: string;
+  /** o preço que a Nuvemshop mostrou nesta rodada */
+  preco: number;
+  /** o preço que valia aqui pela foto da rodada (atalho: igual = nada a fazer) */
+  guardado: number;
+};
+
+/**
+ * RN-118 · O VAREJO DA NUVEMSHOP ENTRA VARIAÇÃO A VARIAÇÃO.
+ *
+ * Antes cada variação gravava o preço dela no MODELO: com "Único" a R$ 79,90
+ * e "Plus" a R$ 89,90, valia o da última lida, o número trocava a cada
+ * rodada e o catálogo cobrava um preço só pelos dois tamanhos. Agora o modelo
+ * fica com o preço da maioria e o tamanho que custa diferente ganha preço
+ * próprio (`conciliarPrecosDeLa`, pura).
+ *
+ *  • rodada sem novidade não vai ao banco (o atalho é a foto da rodada);
+ *  • com novidade, o produto é RELIDO e TRAVADO: a ficha e o reajuste em lote
+ *    mexem no mesmo preço, e quem decide é o número daquele instante;
+ *  • produto com varejo a caminho da Nuvemshop (RN-057) fica de fora — ali o
+ *    número novo é o daqui, e o de lá é o velho.
+ */
+async function conciliarPrecosDaRodada(
+  companyId: string,
+  nsId: string,
+  vistos: PrecoVisto[],
+  pendentesDoPool: Set<string>
+) {
+  const comNovidade = new Set(
+    vistos.filter((v) => v.preco > 0 && !mesmoPreco(v.preco, v.guardado)).map((v) => v.productId)
+  );
+  const ids = [...comNovidade].filter((id) => !pendentesDoPool.has(id));
+  for (const productId of ids) {
+    const vistoPorVariacao = new Map(
+      vistos.filter((v) => v.productId === productId && v.preco > 0).map((v) => [v.variantId, v.preco])
+    );
+    try {
+      await db.$transaction(
+        async (tx) => {
+          // quem espera é ESTA rodada, e pouco: a ficha com fotos segura o
+          // produto por segundos, e a próxima sincronização decide de novo
+          await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '2s'`);
+          // a trava é a mesma fila do reajuste em lote e da ficha, na mesma
+          // ordem (produto, depois variações) — ordens diferentes davam impasse
+          const [produto] = await tx.$queryRaw<{ retailPrice: number; nuvemshopId: string | null }[]>`
+            SELECT "retailPrice", "nuvemshopId" FROM "Product"
+            WHERE id = ${productId} AND "companyId" = ${companyId}
+            FOR UPDATE`;
+          if (!produto) return;
+          // relido sob a trava: o pool da rodada pode ter envelhecido (RN-057)
+          const pendente = await tx.nuvemshopPrecoPendente.findFirst({
+            where: { companyId, productId },
+            select: { id: true },
+          });
+          if (pendente) return;
+          const variacoes = await tx.productVariant.findMany({
+            where: { productId },
+            select: { id: true, retailPrice: true, nuvemshopId: true, nuvemshopProductId: true },
+          });
+          const plano = conciliarPrecosDeLa(
+            produto.retailPrice,
+            variacoes.map((v) => {
+              const visto = vistoPorVariacao.get(v.id);
+              // vinculada a ESTE produto de lá e que não veio na rodada: é
+              // vínculo órfão (ou veio sem preço) — o número guardado dela
+              // não vota na maioria nem é mexido
+              const desteProdutoDeLa = (v.nuvemshopProductId ?? produto.nuvemshopId) === nsId;
+              return {
+                id: v.id,
+                proprio: v.retailPrice,
+                vinculada: !!v.nuvemshopId && !(desteProdutoDeLa && visto === undefined),
+                visto,
+              };
+            })
+          );
+          if (plano.modelo !== null) {
+            await tx.product.update({ where: { id: productId }, data: { retailPrice: plano.modelo } });
+          }
+          for (const m of plano.proprios) {
+            await tx.productVariant.updateMany({
+              where: { id: m.id, productId },
+              data: { retailPrice: m.proprio },
+            });
+          }
+        },
+        { timeout: 10_000, maxWait: 5_000 }
+      );
+    } catch (e) {
+      // o preço NUNCA derruba a sincronização (o estoque já foi gravado, e no
+      // aviso de venda paga um erro aqui viraria 500): fica para a próxima
+      // rodada. Trava ocupada (55P03) é espera normal e não vira caso na Saúde
+      const texto = e instanceof Error ? e.message : String(e);
+      if (!/55P03|lock timeout|lock_timeout/i.test(texto)) {
+        await logServerError({
+          source: "server",
+          path: "/nuvemshop/preco/conciliar",
+          message: "Falha ao conciliar o preço por tamanho com a Nuvemshop",
+          detail: `loja ${companyId}, produto ${productId}: ${texto}`.slice(0, 4000),
+          alarme: false,
+        }).catch(() => null);
+      }
+    }
+  }
+}
+
 /** Espelho novo: produto que só existe na Nuvemshop entra completo. */
 async function criarProdutoEspelhado(companyId: string, p: NsProduct) {
   const nsId = String(p.id);
@@ -1171,7 +1287,11 @@ async function criarProdutoEspelhado(companyId: string, p: NsProduct) {
   // "Especifica&ccedil;&otilde;es" na cara da cliente final
   const description = limparDescricaoHtml(texto(p.description)) || null;
   const variants = p.variants ?? [];
-  const retail = num(variants[0]?.price);
+  // RN-118: o modelo nasce com o preço da MAIORIA das variações que entram
+  // (as com SKU); a que custa diferente nasce com preço próprio, abaixo
+  const retail =
+    precoDaMaioria(variants.filter((v) => (v.sku ?? "").trim()).map((v) => num(v.price))) ??
+    num(variants[0]?.price);
   const skuBase = (variants.find((v) => v.sku)?.sku ?? "").trim();
   const sku = skuBase || `NS-${nsId}`;
 
@@ -1219,6 +1339,7 @@ async function criarProdutoEspelhado(companyId: string, p: NsProduct) {
     const vId = String(v.id);
     const { color, size } = corETamanho(p, v);
     const stock = estoqueNs(v);
+    const precoDela = num(v.price);
     const created = await db.productVariant.create({
       data: {
         productId: product.id,
@@ -1228,6 +1349,8 @@ async function criarProdutoEspelhado(companyId: string, p: NsProduct) {
         color,
         size,
         stock,
+        // RN-118: tamanho que custa diferente do modelo lá nasce com preço próprio
+        retailPrice: precoDela > 0 && !mesmoPreco(precoDela, retail) ? precoDela : null,
       },
     });
     // registra a entrada no histórico (auditável) — infinito fica de fora
@@ -2081,37 +2204,46 @@ async function enviarPrecoDaPeca(
   return { ok: false, motivo };
 }
 
+type ProdutoParaPreco = {
+  id: string;
+  name: string;
+  retailPrice: number;
+  nuvemshopId: string | null;
+  variants: { id: string; retailPrice: number | null; nuvemshopId: string | null; nuvemshopProductId: string | null }[];
+};
+
 /**
- * Manda o varejo de UM produto para todas as variações vinculadas dele.
+ * Manda o varejo de UM produto para as variações vinculadas dele — CADA UMA
+ * COM O PREÇO DELA (RN-118: mandar o do modelo para todas achatava o preço
+ * por tamanho que a lojista montou na loja online).
  * Sucesso só quando TODAS confirmaram: pela metade, a peça fica na fila e a
  * repesca manda de novo (o PUT é idempotente — repetir a que já foi não
  * muda nada lá).
  */
 async function enviarPrecoDoProduto(
   conn: Conn,
-  produto: {
-    id: string;
-    name: string;
-    retailPrice: number;
-    nuvemshopId: string | null;
-    variants: { nuvemshopId: string | null; nuvemshopProductId: string | null }[];
-  },
+  produto: ProdutoParaPreco,
   limite: number
-): Promise<{ ok: true; preco: number } | { ok: false; motivo: string } | { ok: "sem-vinculo" } | { ok: "sem-tempo" }> {
-  const vinculadas = produto.variants.filter((v) => v.nuvemshopId && (v.nuvemshopProductId ?? produto.nuvemshopId));
-  if (vinculadas.length === 0) return { ok: "sem-vinculo" };
-  for (const v of vinculadas) {
+): Promise<
+  | { ok: true; enviados: { variantId: string; preco: number }[] }
+  | { ok: false; motivo: string }
+  | { ok: "sem-vinculo" }
+  | { ok: "sem-tempo" }
+  | { ok: "zerado" }
+> {
+  const envios = precosParaEnviar(produto);
+  if (envios.length === 0) return { ok: "sem-vinculo" };
+  // zero NUNCA vai para a loja online (a peça ficaria de graça lá) — e com
+  // um tamanho zerado não vai NENHUM: metade do produto no preço novo e
+  // metade no velho é pior que esperar o conserto
+  if (envios.some((e) => !(e.preco > 0))) return { ok: "zerado" };
+  for (const e of envios) {
     // só começa um envio que ainda cabe no que sobrou do relógio
     if (Date.now() + 15_000 > limite) return { ok: "sem-tempo" };
-    const r = await enviarPrecoDaPeca(
-      conn,
-      (v.nuvemshopProductId ?? produto.nuvemshopId)!,
-      v.nuvemshopId!,
-      produto.retailPrice
-    );
+    const r = await enviarPrecoDaPeca(conn, e.nsProductId, e.nsVariantId, e.preco);
     if (!r.ok) return r;
   }
-  return { ok: true, preco: produto.retailPrice };
+  return { ok: true, enviados: envios.map((e) => ({ variantId: e.variantId, preco: e.preco })) };
 }
 
 const selecaoDoProdutoParaPreco = {
@@ -2119,7 +2251,7 @@ const selecaoDoProdutoParaPreco = {
   name: true,
   retailPrice: true,
   nuvemshopId: true,
-  variants: { select: { nuvemshopId: true, nuvemshopProductId: true } },
+  variants: { select: { id: true, retailPrice: true, nuvemshopId: true, nuvemshopProductId: true } },
 } as const;
 
 /**
@@ -2148,27 +2280,21 @@ export async function pushPriceToNuvemshop(companyId: string, productIds: string
   }
 }
 
-async function tentarEnvioDePreco(
-  companyId: string,
-  conn: Conn,
-  produto: { id: string; name: string; retailPrice: number; nuvemshopId: string | null; variants: { nuvemshopId: string | null; nuvemshopProductId: string | null }[] },
-  limite: number
-) {
-  // zero NUNCA vai para a loja online (a peça ficaria de graça lá): as portas
-  // recusam antes, e esta é a segunda tranca — desiste dizendo o motivo
-  if (!(produto.retailPrice > 0)) {
+async function tentarEnvioDePreco(companyId: string, conn: Conn, produto: ProdutoParaPreco, limite: number) {
+  const r = await enviarPrecoDoProduto(conn, produto, limite);
+  if (r.ok === "sem-tempo") return;
+  if (r.ok === "zerado") {
+    // as portas recusam antes; esta é a segunda tranca — desiste dizendo o motivo
     await desistirDoEnvioDePreco(companyId, produto.id, produto.name, "Varejo zerado não é mandado para a loja online");
     return;
   }
-  const r = await enviarPrecoDoProduto(conn, produto, limite);
-  if (r.ok === "sem-tempo") return;
   if (r.ok === "sem-vinculo") {
     // perdeu o vínculo: não há o que espelhar, sai da fila
     await confirmarEnvioDePreco(produto.id);
     return;
   }
   if (r.ok === true) {
-    await confirmarEnvioDePreco(produto.id, r.preco);
+    await confirmarEnvioDePreco(produto.id, r.enviados);
     return;
   }
   const temMaisTentativas = await registrarFalhaDePreco(companyId, produto.id, r.motivo);

@@ -34,7 +34,12 @@ async function produtosDaCategoria(companyId: string, categoria: string) {
       retailPrice: true,
       nuvemshopId: true,
       jueriId: true,
-      variants: { select: { nuvemshopId: true } },
+      // RN-118: só o que a conta usa — a vinculada (dono do preço) e a que
+      // tem preço próprio (o percentual a reajusta junto)
+      variants: {
+        where: { OR: [{ nuvemshopId: { not: null } }, { retailPrice: { not: null } }, { wholesalePrice: { not: null } }] },
+        select: { id: true, color: true, size: true, nuvemshopId: true, retailPrice: true, wholesalePrice: true },
+      },
     },
     orderBy: { name: "asc" },
   });
@@ -47,7 +52,7 @@ export async function preverReajuste(companyId: string, pedido: PedidoDeReajuste
   // só as que mudam ou têm aviso interessam à prévia; com teto — medido
   // DEPOIS do filtro, senão a tela dizia "mostrando as primeiras" sem ter
   // escondido nada (achado da revisão)
-  const visiveis = plano.linhas.filter((l) => l.atacado || l.varejo || l.avisos.length);
+  const visiveis = plano.linhas.filter((l) => l.atacado || l.varejo || l.tamanhos?.length || l.avisos.length);
   return {
     resumo: plano.resumo,
     linhas: visiveis.slice(0, LINHAS_NA_PREVIA),
@@ -81,6 +86,24 @@ async function gravarCampo(
   }
 }
 
+/** RN-118: grava o preço PRÓPRIO dos tamanhos de UM campo, em lotes, sempre dentro da loja. */
+async function gravarTamanhos(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  campo: CampoDePreco,
+  pares: { id: string; para: number }[]
+): Promise<void> {
+  const coluna = campo === "atacado" ? Prisma.raw('"wholesalePrice"') : Prisma.raw('"retailPrice"');
+  for (let i = 0; i < pares.length; i += LOTE_DE_GRAVACAO) {
+    const lote = pares.slice(i, i + LOTE_DE_GRAVACAO);
+    const valores = Prisma.join(lote.map((p) => Prisma.sql`(${p.id}, ${p.para}::float8)`));
+    await tx.$executeRaw`
+      UPDATE "ProductVariant" AS pv SET ${coluna} = v.para
+      FROM (VALUES ${valores}) AS v(id, para), "Product" AS p
+      WHERE pv.id = v.id AND p.id = pv."productId" AND p."companyId" = ${companyId}`;
+  }
+}
+
 /**
  * APLICA: dentro de UMA transação, TRAVA as peças da categoria (FOR UPDATE —
  * a ficha que alguém estiver salvando ao mesmo tempo espera a vez, em vez de
@@ -105,27 +128,39 @@ export async function aplicarReajuste(
         ORDER BY name ASC
         FOR UPDATE`;
       const ids = travados.map((p) => p.id);
-      const comNuvemshop = new Set(
-        ids.length
-          ? (
-              await tx.productVariant.findMany({
-                where: { productId: { in: ids }, nuvemshopId: { not: null } },
-                select: { productId: true },
-              })
-            ).map((v) => v.productId)
-          : []
-      );
+      // as variações que a conta usa (RN-118): a vinculada e a de preço
+      // próprio — lidas DEPOIS da trava do produto, que é a fila de quem
+      // mexe no preço da peça (ficha e sincronização)
+      const variacoes = ids.length
+        ? await tx.productVariant.findMany({
+            where: {
+              productId: { in: ids },
+              OR: [{ nuvemshopId: { not: null } }, { retailPrice: { not: null } }, { wholesalePrice: { not: null } }],
+            },
+            select: { id: true, productId: true, color: true, size: true, nuvemshopId: true, retailPrice: true, wholesalePrice: true },
+          })
+        : [];
+      const porProduto = new Map<string, typeof variacoes>();
+      for (const v of variacoes) porProduto.set(v.productId, [...(porProduto.get(v.productId) ?? []), v]);
       const produtos: ProdutoParaReajuste[] = travados.map((p) => ({
         ...p,
-        variants: comNuvemshop.has(p.id) ? [{ nuvemshopId: "x" }] : [],
+        variants: porProduto.get(p.id) ?? [],
       }));
       const plano = planejarReajuste(produtos, pedido.campos, pedido.modo, pedido.valor);
-      const mudancas = plano.linhas.filter((l) => l.atacado || l.varejo);
+      const mudancas = plano.linhas.filter((l) => l.atacado || l.varejo || l.tamanhos?.length);
 
       const atacado = mudancas.filter((l) => l.atacado).map((l) => ({ id: l.id, para: l.atacado!.para }));
       const varejo = mudancas.filter((l) => l.varejo).map((l) => ({ id: l.id, para: l.varejo!.para }));
       if (atacado.length) await gravarCampo(tx, companyId, "atacado", atacado);
       if (varejo.length) await gravarCampo(tx, companyId, "varejo", varejo);
+      // RN-118: o preço próprio de cada tamanho acompanha o percentual
+      for (const campo of ["atacado", "varejo"] as const) {
+        const pares = mudancas
+          .flatMap((l) => l.tamanhos ?? [])
+          .filter((t) => t.campo === campo)
+          .map((t) => ({ id: t.variantId, para: t.para }));
+        if (pares.length) await gravarTamanhos(tx, companyId, campo, pares);
+      }
 
       // RN-057: o varejo de peça Nuvemshop entra na fila de envio NA MESMA
       // transação que o grava — preço novo aqui sem ninguém para mandá-lo é
@@ -152,6 +187,7 @@ export async function aplicarReajuste(
               nome: l.nome,
               atacado: l.atacado ?? null,
               varejo: l.varejo ?? null,
+              ...(l.tamanhos?.length ? { tamanhos: l.tamanhos } : {}),
             })),
           }),
         },

@@ -4,6 +4,7 @@ import type { SessionUser } from "../auth";
 import { gruposParaSeparar } from "./dono-do-estoque";
 import { baseNome, norm } from "../nuvemshop";
 import { marcarPrecoPendente } from "../nuvemshop-preco-pendente";
+import { conciliarPrecosDeLa } from "../preco-por-tamanho";
 
 /**
  * SEPARAR EM PRODUTO PRÓPRIO a cor que já é de outro produto na Nuvemshop
@@ -160,6 +161,28 @@ export async function separarEmProdutoProprio(
       if (movidas.count !== ids.length) {
         // não deveria acontecer com a trava; se acontecer, nada fica pela metade
         throw new Error("separar: variação mudou no meio");
+      }
+      // RN-118: o produto NOVO nasce com o varejo da peça de origem, mas as
+      // variações chegam com o preço próprio delas — se TODAS custam
+      // diferente, o modelo ficava com um preço que nenhuma tem, e a
+      // sincronização (que compara variação a variação) nunca corrigia
+      // (achado da revisão). O modelo assume o preço da maioria e quem
+      // custa igual a ele deixa de ter preço próprio; ninguém muda de preço
+      if (criado) {
+        const chegaram = await tx.productVariant.findMany({
+          where: { productId: destino.id },
+          select: { id: true, retailPrice: true },
+        });
+        const plano = conciliarPrecosDeLa(
+          p.retailPrice,
+          chegaram.map((v) => ({ id: v.id, proprio: v.retailPrice, vinculada: true }))
+        );
+        if (plano.modelo !== null) {
+          await tx.product.update({ where: { id: destino.id }, data: { retailPrice: plano.modelo } });
+        }
+        for (const m of plano.proprios) {
+          await tx.productVariant.updateMany({ where: { id: m.id, productId: destino.id }, data: { retailPrice: m.proprio } });
+        }
       }
       // os itens de pedido acompanham a peça: a porta de edição do pedido
       // confere variação × produto, e a curva ABC agrupa por produto
