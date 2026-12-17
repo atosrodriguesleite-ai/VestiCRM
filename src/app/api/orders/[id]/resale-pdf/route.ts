@@ -217,6 +217,11 @@ export async function GET(
           productId: it.productId,
           imageUrl: it.imageUrl,
         });
+      } else {
+        // RN-118: dois tamanhos da mesma cor pagos a preços diferentes — o
+        // card é um só, e vale o MAIOR pago (a mesma régua de `cardsDoPedido`)
+        const card = byPeca.get(key)!;
+        card.paid = Math.max(card.paid, it.unitPrice);
       }
     }
     const productIds = [...byPeca.values()]

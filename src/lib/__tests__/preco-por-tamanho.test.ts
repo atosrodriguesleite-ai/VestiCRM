@@ -292,3 +292,190 @@ describe("o card: quanto custa cada tamanho, quanto vale a linha e o que ele anu
     expect(Object.keys(card.sizes.find((t) => t.size === "Único")!)).toEqual(["size", "available", "disponivel"]);
   });
 });
+
+/* ---- ETAPA 3: as telas internas e a ficha -------------------------------- */
+
+import {
+  decidirPrecoProprio,
+  mudouPrecoProprio,
+  precoHerdadoDoTamanho,
+  tamanhosDaFicha,
+} from "../preco-por-tamanho";
+import { faixaDoSugerido, precoSugeridoDoTamanho, unitPriceFor } from "../orders";
+import {
+  aplicarGradeNoPedido,
+  chaveDaFaixa,
+  modelosPorLinha,
+  precoDaCelulaNova,
+  precoDoCabecalho,
+  resumoDaGrade,
+} from "../pedido-grade";
+import { cardsDoPedido } from "../revenda/precos";
+
+describe("etapa 3 · o preço sugerido das telas internas olha o TAMANHO", () => {
+  const top = {
+    id: "top",
+    name: "Top Kesia",
+    retailPrice: 79.9,
+    wholesalePrice: 50,
+    variants: [
+      { id: "u", color: "Preto", size: "Único 36/42", stock: 9, retailPrice: null, wholesalePrice: null },
+      { id: "p", color: "Preto", size: "Plus 44/48", stock: 9, retailPrice: 89.9, wholesalePrice: 60 },
+    ],
+  };
+  const sugerido = (id: string) => precoSugeridoDoTamanho(top, top.variants.find((v) => v.id === id));
+
+  it("montando pedido (atacado por padrão): o Plus sugere o atacado DELE", () => {
+    expect(sugerido("u")).toBe(50);
+    expect(sugerido("p")).toBe(60);
+    // pedido que veio do catálogo em varejo: o varejo de cada tamanho
+    expect(precoSugeridoDoTamanho(top, top.variants[1], { source: "CATALOGO", catalogPriceMode: "VAREJO" })).toBe(89.9);
+    // desconto de campanha gravado no pedido entra por cima (RN-040)
+    expect(precoSugeridoDoTamanho(top, top.variants[1], { priceMode: "VAREJO", campaignDiscount: 10 })).toBe(80.91);
+  });
+
+  it("variação que a tela não conhece vale o preço do modelo", () => {
+    expect(precoSugeridoDoTamanho(top, undefined)).toBe(50);
+  });
+
+  it("o cartão da busca diz 'a partir de' o menor quando os tamanhos divergem", () => {
+    expect(faixaDoSugerido(top)).toEqual({ min: 50, varia: true });
+    expect(faixaDoSugerido({ ...top, variants: [top.variants[0]] })).toEqual({ min: 50, varia: false });
+    expect(faixaDoSugerido({ ...top, variants: [] })).toEqual({ min: 50, varia: false });
+  });
+
+  it("a grade cobra cada célula pelo preço do tamanho dela", () => {
+    const q = new Map([["u", 1], ["p", 2]]);
+    const preco = (_q: number, id?: string) => (id ? sugerido(id) : 50);
+    expect(resumoDaGrade(q, preco)).toEqual({ pecas: 3, valor: 170, variacoes: 2 });
+    expect(precoDoCabecalho(q, preco, ["u", "p"])).toEqual({ min: 50, max: 60 });
+    // vazia: a FAIXA dos tamanhos, não só o preço do modelo
+    expect(precoDoCabecalho(new Map(), preco, ["u", "p"])).toEqual({ min: 50, max: 60 });
+    const linhas = aplicarGradeNoPedido([], top, top.variants, q, preco);
+    expect(linhas.map((l) => [l.size, l.unitPrice])).toEqual([["Único 36/42", 50], ["Plus 44/48", 60]]);
+  });
+
+  it("a Central segue a escada do atacado com os preços do tamanho", () => {
+    const precos = precosDoTamanho(top, top.variants[1]);
+    // varejo até o mínimo, atacado a partir dele — os dois do PLUS
+    expect(unitPriceFor({ ...precos, minQuantity: 6 }, 2, false)).toBe(89.9);
+    expect(unitPriceFor({ ...precos, minQuantity: 6 }, 6, false)).toBe(60);
+  });
+});
+
+describe("etapa 3 · a célula nova num pedido que já tem o modelo (editar itens e troca)", () => {
+  const sugeridoDe = (id: string) => (id === "plus" || id === "plus2" ? 89.9 : 79.9);
+
+  it("trocar o Único pelo Plus sugere o preço do PLUS — não o que o Único custou", () => {
+    const linhas = [{ productId: "top", variantId: "unico", unitPrice: 79.9 }];
+    expect(precoDaCelulaNova(linhas, "top", "plus", sugeridoDe)).toBe(89.9);
+  });
+
+  it("dentro da mesma faixa vale o COMBINADO com a cliente (a régua de sempre)", () => {
+    // pagou R$ 70 pelo Único (desconto combinado): outro tamanho da mesma faixa entra a R$ 70
+    const linhas = [{ productId: "top", variantId: "unico", unitPrice: 70 }];
+    expect(precoDaCelulaNova(linhas, "top", "unico2", sugeridoDe)).toBe(70);
+    // e o Plus, que é outra faixa, segue no preço dele
+    expect(precoDaCelulaNova(linhas, "top", "plus", sugeridoDe)).toBe(89.9);
+    // já tem Plus combinado a R$ 85: o outro Plus entra a R$ 85
+    const comPlus = [...linhas, { productId: "top", variantId: "plus", unitPrice: 85 }];
+    expect(precoDaCelulaNova(comPlus, "top", "plus2", sugeridoDe)).toBe(85);
+  });
+
+  it("modelo sem preço por tamanho: uma faixa só, a conta de antes", () => {
+    const igual = () => 49.9;
+    expect(precoDaCelulaNova([{ productId: "r", variantId: "p", unitPrice: 32 }], "r", "m", igual)).toBe(32);
+    // linhas divergindo, ou modelo fora do pedido: o sugerido
+    expect(
+      precoDaCelulaNova(
+        [{ productId: "r", variantId: "p", unitPrice: 32 }, { productId: "r", variantId: "g", unitPrice: 30 }],
+        "r",
+        "m",
+        igual
+      )
+    ).toBe(49.9);
+    expect(precoDaCelulaNova([], "r", "m", igual)).toBe(49.9);
+    // linha de OUTRO modelo, ou sem vínculo, não conta
+    expect(precoDaCelulaNova([{ productId: "x", variantId: "p", unitPrice: 1 }, { productId: "r", variantId: "", unitPrice: 2 }], "r", "m", igual)).toBe(49.9);
+  });
+
+  it("a faixa é o modelo + o preço sugerido em centavos", () => {
+    expect(chaveDaFaixa("top", 89.9)).toBe("top:8990");
+    expect(chaveDaFaixa("top", 79.9)).not.toBe(chaveDaFaixa("top", 89.9));
+  });
+});
+
+describe("etapa 3 · o que a FICHA grava", () => {
+  it("igual ao preço da peça não é preço próprio; vazio e zero também não", () => {
+    expect(decidirPrecoProprio(89.9, 79.9)).toBe(89.9);
+    expect(decidirPrecoProprio(79.9, 79.9)).toBeNull();
+    expect(decidirPrecoProprio(79.904, 79.9)).toBeNull();
+    expect(decidirPrecoProprio(null, 79.9)).toBeNull();
+    expect(decidirPrecoProprio(0, 79.9)).toBeNull();
+    expect(decidirPrecoProprio(89.999, 79.9)).toBe(90);
+  });
+
+  it("só grava quando MUDOU (nulo, zero e ausente são 'segue o modelo')", () => {
+    expect(mudouPrecoProprio(null, null)).toBe(false);
+    expect(mudouPrecoProprio(0, null)).toBe(false);
+    expect(mudouPrecoProprio(undefined, null)).toBe(false);
+    expect(mudouPrecoProprio(89.9, 89.9)).toBe(false);
+    expect(mudouPrecoProprio(89.9, null)).toBe(true);
+    expect(mudouPrecoProprio(null, 89.9)).toBe(true);
+    expect(mudouPrecoProprio(89.9, 92)).toBe(true);
+  });
+
+  it("a cor nova herda o preço do TAMANHO dela — só quando as irmãs concordam", () => {
+    const irmas = [
+      { size: "Plus", retailPrice: 89.9, wholesalePrice: 60 },
+      { size: "Plus", retailPrice: 89.9, wholesalePrice: null },
+      { size: "Único", retailPrice: null, wholesalePrice: null },
+    ];
+    expect(precoHerdadoDoTamanho(irmas, "Plus")).toEqual({ retailPrice: 89.9, wholesalePrice: null });
+    expect(precoHerdadoDoTamanho(irmas, " Plus ")).toEqual({ retailPrice: 89.9, wholesalePrice: null });
+    expect(precoHerdadoDoTamanho(irmas, "Único")).toEqual({ retailPrice: null, wholesalePrice: null });
+    // tamanho que ainda não existe na peça: segue o modelo
+    expect(precoHerdadoDoTamanho(irmas, "GG")).toEqual({ retailPrice: null, wholesalePrice: null });
+  });
+
+  it("a ficha edita por TAMANHO: um campo vale para todas as cores dele", () => {
+    const t = tamanhosDaFicha([
+      { id: "1", size: "Único", varejo: null, atacado: null },
+      { id: "2", size: "Plus", varejo: 89.9, atacado: 60 },
+      { id: "3", size: "Plus", varejo: 89.9, atacado: null },
+      { id: "4", size: "Único", varejo: null, atacado: null },
+    ]);
+    expect(t).toEqual([
+      { size: "Único", ids: ["1", "4"], varejo: null, atacado: null, varejoVaria: false, atacadoVaria: false },
+      // o atacado diverge entre as cores do Plus: o campo diz "varia", não um número qualquer
+      { size: "Plus", ids: ["2", "3"], varejo: 89.9, atacado: null, varejoVaria: false, atacadoVaria: true },
+    ]);
+  });
+});
+
+describe("etapa 3 · o catálogo de revenda com dois tamanhos da mesma cor", () => {
+  it("o card usa o MAIOR preço pago: a margem não vende o Plus abaixo dela", () => {
+    const cards = cardsDoPedido([
+      { categoria: "Tops", pago: 79.9, quantidade: 2, productId: "top", nome: "Top", cor: "Preto" },
+      { categoria: "Tops", pago: 89.9, quantidade: 1, productId: "top", nome: "Top", cor: "Preto" },
+    ]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ pago: 89.9, pecas: 3 });
+  });
+});
+
+describe("etapa 3 · o preço por LINHA não some no meio da digitação", () => {
+  it("o modelo que divergiu continua por linha mesmo quando os preços se igualam", () => {
+    let modo = modelosPorLinha(new Set(), [{ chave: "top", diverge: true }, { chave: "regata", diverge: false }]);
+    expect([...modo]).toEqual(["top"]);
+    // digitando "50" a caminho de "500": os dois tamanhos ficam iguais por um instante
+    modo = modelosPorLinha(modo, [{ chave: "top", diverge: false }, { chave: "regata", diverge: false }]);
+    expect(modo.has("top")).toBe(true);
+    expect(modo.has("regata")).toBe(false);
+  });
+
+  it("o modelo que sai do pedido sai do modo por linha", () => {
+    const modo = modelosPorLinha(new Set(["top"]), [{ chave: "regata", diverge: false }]);
+    expect(modo.size).toBe(0);
+  });
+});

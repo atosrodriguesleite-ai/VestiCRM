@@ -219,3 +219,87 @@ export function valorDaLinha(
   }
   return c / 100;
 }
+
+/* ---- ETAPA 3: a FICHA digita o preço por tamanho -------------------------- */
+
+/**
+ * O preço próprio que se GRAVA a partir do que a pessoa digitou: vazio (null)
+ * tira o preço próprio; e o número IGUAL ao do modelo também — preço próprio
+ * igual ao da peça não é preço próprio, e guardá-lo faria o tamanho ficar para
+ * trás no dia em que o preço da peça mudasse.
+ */
+export function decidirPrecoProprio(digitado: number | null | undefined, doModelo: number): number | null {
+  if (!precoProprioValido(digitado)) return null;
+  return mesmoPreco(digitado, doModelo) ? null : centavos(digitado);
+}
+
+/** O preço próprio mudou? (nulo, zero e ausente são a mesma coisa: "segue o modelo") */
+export function mudouPrecoProprio(atual: number | null | undefined, novo: number | null): boolean {
+  const a = precoProprioValido(atual) ? centavos(atual) : null;
+  if (a === null || novo === null) return a !== novo;
+  return !mesmoPreco(a, novo);
+}
+
+/**
+ * A variação NOVA herda o preço próprio do TAMANHO dela: com o "Plus" a
+ * R$ 89,90 em todas as cores, a cor nova do Plus nasce a R$ 89,90 — nascer no
+ * preço do modelo seria vender o Plus mais barato numa cor só, sem ninguém
+ * ver. Só herda quando TODAS as irmãs do tamanho concordam; divergindo (preço
+ * por cor), segue o modelo e a ficha mostra.
+ */
+export function precoHerdadoDoTamanho(
+  irmas: readonly { size: string; retailPrice: number | null; wholesalePrice: number | null }[],
+  size: string
+): { retailPrice: number | null; wholesalePrice: number | null } {
+  const doTamanho = irmas.filter((v) => v.size.trim() === size.trim());
+  const comum = (campo: "retailPrice" | "wholesalePrice"): number | null => {
+    if (doTamanho.length === 0) return null;
+    const precos = doTamanho.map((v) => (precoProprioValido(v[campo]) ? Math.round(v[campo]! * 100) : null));
+    return precos.every((p) => p !== null && p === precos[0]) ? precos[0]! / 100 : null;
+  };
+  return { retailPrice: comum("retailPrice"), wholesalePrice: comum("wholesalePrice") };
+}
+
+export type TamanhoDaFicha = {
+  size: string;
+  ids: string[];
+  /** o preço próprio comum a todas as cores do tamanho (null = segue a peça) */
+  varejo: number | null;
+  atacado: number | null;
+  /** as cores do tamanho têm preços próprios DIFERENTES entre si */
+  varejoVaria: boolean;
+  atacadoVaria: boolean;
+};
+
+/**
+ * Os TAMANHOS da peça como a ficha os edita: a lojista pensa "o Plus custa
+ * R$ 89,90", não "o Plus preto custa, o Plus branco custa" — um campo por
+ * tamanho, que vale para todas as cores dele. Na ordem em que chegam.
+ */
+export function tamanhosDaFicha(
+  variacoes: readonly { id: string; size: string; varejo: number | null; atacado: number | null }[]
+): TamanhoDaFicha[] {
+  const grupos = new Map<string, { id: string; varejo: number | null; atacado: number | null }[]>();
+  for (const v of variacoes) {
+    const size = v.size.trim();
+    if (!grupos.has(size)) grupos.set(size, []);
+    grupos.get(size)!.push(v);
+  }
+  return [...grupos].map(([size, vs]) => {
+    const lado = (campo: "varejo" | "atacado") => {
+      const precos = vs.map((v) => (precoProprioValido(v[campo]) ? Math.round(v[campo]! * 100) : null));
+      const iguais = precos.every((p) => p === precos[0]);
+      return { preco: iguais && precos[0] !== null ? precos[0] / 100 : null, varia: !iguais };
+    };
+    const varejo = lado("varejo");
+    const atacado = lado("atacado");
+    return {
+      size,
+      ids: vs.map((v) => v.id),
+      varejo: varejo.preco,
+      atacado: atacado.preco,
+      varejoVaria: varejo.varia,
+      atacadoVaria: atacado.varia,
+    };
+  });
+}

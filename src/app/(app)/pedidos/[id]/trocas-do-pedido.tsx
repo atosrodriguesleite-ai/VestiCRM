@@ -13,7 +13,7 @@
  * bater num 400 no último clique.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -28,8 +28,8 @@ import {
   X,
 } from "lucide-react";
 import { brl, dateShort, numeroBR, timeShort } from "@/lib/format";
-import { precoSugeridoNoPedido } from "@/lib/orders";
-import { precoUnicoDoModelo } from "@/lib/pedido-grade";
+import { precoSugeridoDoTamanho, precoSugeridoNoPedido } from "@/lib/orders";
+import { chaveDaFaixa, precoDaCelulaNova } from "@/lib/pedido-grade";
 import { Portal } from "@/components/portal";
 import { useTravarFundo } from "@/components/travar-fundo";
 import { GradeDePecas, type ProdutoDaGrade } from "@/components/pedido/grade-de-pecas";
@@ -81,7 +81,7 @@ export type TrocaDaTela = {
   }[];
 };
 
-type ApiVariant = { id: string; color: string; size: string; stock: number };
+type ApiVariant = { id: string; color: string; size: string; stock: number; retailPrice?: number | null; wholesalePrice?: number | null };
 type ApiProduct = ProdutoDaGrade & {
   category?: string;
   wholesalePrice: number;
@@ -94,7 +94,7 @@ type ApiProduct = ProdutoDaGrade & {
  * estoque de quando a grade foi aberta — é ele que avisa "está zerada" antes
  * de registrar; quem decide de verdade é o servidor, no aviso da resposta)
  */
-type SaidaDaTela = PecaQueSai & { productId: string; name: string; color: string; size: string; estoque: number };
+type SaidaDaTela = PecaQueSai & { /** RN-118: a faixa de preço do tamanho dentro do modelo */ faixa: string; productId: string; name: string; color: string; size: string; estoque: number };
 
 type Passo = 1 | 2 | 3;
 
@@ -268,21 +268,37 @@ export function TrocasDoPedido({
   }
 
   const precoSugerido = (p: ApiProduct) => precoSugeridoNoPedido(p, preco);
+  /** RN-118: o sugerido de UM tamanho (o próprio, quando ele tem preço próprio) */
+  const sugeridoDoTamanho = (p: ApiProduct, variantId: string) =>
+    precoSugeridoDoTamanho(p, p.variants.find((v) => v.id === variantId), preco);
   /**
-   * O preço do modelo na troca, nesta ordem: o já digitado nesta troca; o
-   * que o MESMO modelo custou no pedido (a troca mais comum é de tamanho —
-   * a cliente pagou R$ 32 pela P e leva a M: sugerir o preço de tabela aqui
-   * inventaria uma diferença que ninguém combinou, a régua da RN-062); por
-   * fim o sugerido pela origem do pedido (RN-041). Editável em todo caso.
+   * O preço de uma peça que SAI na troca, nesta ordem: o já digitado nesta
+   * troca; o que o MESMO modelo custou no pedido (a troca mais comum é de
+   * tamanho — a cliente pagou R$ 32 pela P e leva a M: sugerir o preço de
+   * tabela aqui inventaria uma diferença que ninguém combinou, a régua da
+   * RN-062); por fim o sugerido pela origem do pedido (RN-041). Editável em
+   * todo caso.
+   * RN-118: tudo isso vale por FAIXA de preço do modelo. Trocar o "Único" de
+   * R$ 79,90 pelo "Plus" de R$ 89,90 sugere R$ 89,90 — sugerir o que o Único
+   * custou deixava os R$ 10 por conta de alguém lembrar de corrigir.
    */
-  const precoDoModelo = (p: ApiProduct): number => {
-    const nestaTroca = saidas.find((s) => s.productId === p.id);
+  const faixaDaSaida = (p: ApiProduct, variantId: string) => chaveDaFaixa(p.id, sugeridoDoTamanho(p, variantId));
+  const precoDaSaida = (p: ApiProduct, variantId: string, jaNaTroca: readonly SaidaDaTela[] = saidas): number => {
+    const faixa = faixaDaSaida(p, variantId);
+    const nestaTroca = jaNaTroca.find((s) => s.faixa === faixa);
     if (nestaTroca) return nestaTroca.unitPrice;
-    const noPedido = precoUnicoDoModelo(
+    return precoDaCelulaNova(
       linhas.map((l) => ({ productId: l.productId ?? "", variantId: l.variantId ?? "", unitPrice: l.unitPrice })),
-      p.id
+      p.id,
+      variantId,
+      (id) => sugeridoDoTamanho(p, id)
     );
-    return noPedido ?? precoSugerido(p);
+  };
+  /** o preço que o cartão da busca anuncia: o menor entre os tamanhos da peça */
+  const precoDoCartao = (p: ApiProduct): { min: number; varia: boolean } => {
+    const precos = p.variants.length ? p.variants.map((v) => precoDaSaida(p, v.id)) : [precoSugerido(p)];
+    const min = Math.min(...precos);
+    return { min, varia: precos.some((x) => Math.abs(x - min) >= 0.005) };
   };
   // a grade da troca conta a peça BOA da mesma cor × tamanho que volta (ela
   // entra antes da saída): devolver M e levar outra M com o estoque zerado
@@ -294,26 +310,43 @@ export function TrocasDoPedido({
         : null,
     [grade, voltaBoaPorVariacao]
   );
-  const precoDaGradeAberta = useMemo(() => (grade ? precoDoModelo(grade) : 0), [grade, saidas]); // eslint-disable-line react-hooks/exhaustive-deps
-  const precoUnitarioDaGrade = useCallback(() => precoDaGradeAberta, [precoDaGradeAberta]);
+  // a grade memoriza pela identidade da função: uma por peça aberta
+  const precoUnitarioDaGrade = useMemo(
+    () => (_q: number, id?: string) =>
+      grade ? (id ? precoDaSaida(grade, id) : precoDoCartao(grade).min) : 0,
+    [grade, saidas] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const quantidadesNaTroca = (productId: string) =>
     new Map(saidas.filter((s) => s.productId === productId).map((s) => [s.variantId, s.quantity]));
 
   function aplicarGrade(p: ApiProduct, q: Map<string, number>) {
-    const precoLinha = precoDoModelo(p);
-    setSaidas((prev) => {
-      const outras = prev.filter((s) => s.productId !== p.id);
-      const novas: SaidaDaTela[] = [];
-      // a ordem das variações da peça é a da grade (cor, depois tamanho)
-      for (const v of p.variants) {
-        const n = q.get(v.id) ?? 0;
-        if (n <= 0) continue;
-        novas.push({ variantId: v.id, quantity: n, unitPrice: precoLinha, productId: p.id, name: p.name, color: v.color ?? "", size: v.size ?? "", estoque: v.stock });
-      }
-      return [...outras, ...novas];
+    const novas: SaidaDaTela[] = [];
+    // a ordem das variações da peça é a da grade (cor, depois tamanho); o
+    // preço é o da FAIXA do tamanho (RN-118), lido do que a tela tem agora
+    for (const v of p.variants) {
+      const n = q.get(v.id) ?? 0;
+      if (n <= 0) continue;
+      novas.push({
+        variantId: v.id,
+        quantity: n,
+        unitPrice: precoDaSaida(p, v.id),
+        faixa: faixaDaSaida(p, v.id),
+        productId: p.id,
+        name: p.name,
+        color: v.color ?? "",
+        size: v.size ?? "",
+        estoque: v.stock,
+      });
+    }
+    setSaidas((prev) => [...prev.filter((s) => s.productId !== p.id), ...novas]);
+    setPrecoTexto((prev) => {
+      const n = { ...prev };
+      // a faixa que saiu leva o texto dela; a nova nasce com o preço sugerido
+      for (const k of Object.keys(n)) if (k.startsWith(`${p.id}:`) && !novas.some((s) => s.faixa === k)) delete n[k];
+      for (const s of novas) if (!n[s.faixa]) n[s.faixa] = s.unitPrice.toFixed(2).replace(".", ",");
+      return n;
     });
-    setPrecoTexto((prev) => (prev[p.id] ? prev : { ...prev, [p.id]: precoLinha.toFixed(2).replace(".", ",") }));
     setGrade(null);
   }
 
@@ -343,29 +376,32 @@ export function TrocasDoPedido({
    * — achado da revisão). Zero explícito ("0") continua válido: brinde é
    * decisão, não acidente.
    */
-  function mudarPreco(productId: string, texto: string) {
-    setPrecoTexto((prev) => ({ ...prev, [productId]: texto }));
+  function mudarPreco(faixa: string, texto: string) {
+    setPrecoTexto((prev) => ({ ...prev, [faixa]: texto }));
     const n = precoDigitado(texto);
     if (n === null) return;
-    setSaidas((prev) => prev.map((s) => (s.productId === productId ? { ...s, unitPrice: n } : s)));
+    setSaidas((prev) => prev.map((s) => (s.faixa === faixa ? { ...s, unitPrice: n } : s)));
   }
 
-  function removerModelo(productId: string) {
-    setSaidas((prev) => prev.filter((s) => s.productId !== productId));
+  /** tira da troca as peças de UMA faixa de preço do modelo (sem preço por tamanho, é o modelo inteiro) */
+  function removerFaixa(faixa: string) {
+    setSaidas((prev) => prev.filter((s) => s.faixa !== faixa));
     setPrecoTexto((prev) => {
       const n = { ...prev };
-      delete n[productId];
+      delete n[faixa];
       return n;
     });
   }
 
   const grupos = useMemo(() => {
-    const m = new Map<string, { productId: string; name: string; itens: SaidaDaTela[] }>();
+    // um grupo por FAIXA de preço do modelo (RN-118): modelo sem preço por
+    // tamanho tem uma faixa só, e a tela é a de sempre
+    const m = new Map<string, { faixa: string; productId: string; name: string; itens: SaidaDaTela[] }>();
     for (const s of saidas) {
-      let g = m.get(s.productId);
+      let g = m.get(s.faixa);
       if (!g) {
-        g = { productId: s.productId, name: s.name, itens: [] };
-        m.set(s.productId, g);
+        g = { faixa: s.faixa, productId: s.productId, name: s.name, itens: [] };
+        m.set(s.faixa, g);
       }
       g.itens.push(s);
     }
@@ -373,7 +409,7 @@ export function TrocasDoPedido({
   }, [saidas]);
 
   const erroDoPasso1 = volta.length === 0 ? "Marque pelo menos uma peça que a cliente devolveu." : null;
-  const modeloSemPreco = grupos.find((g) => precoDigitado(precoTexto[g.productId] ?? "") === null);
+  const modeloSemPreco = grupos.find((g) => precoDigitado(precoTexto[g.faixa] ?? "") === null);
   const erroDoPasso2 =
     sai.length === 0
       ? "Escolha a peça que a cliente leva."
@@ -615,20 +651,20 @@ export function TrocasDoPedido({
                     {grupos.length > 0 && (
                       <ul className="space-y-2">
                         {grupos.map((g) => (
-                          <li key={g.productId} className="rounded-xl border border-brand-200 bg-brand-50/30 p-3">
+                          <li key={g.faixa} className="rounded-xl border border-brand-200 bg-brand-50/30 p-3">
                             <div className="flex items-center gap-2">
                               <p className="text-sm font-medium flex-1 min-w-0 truncate">{g.name}</p>
                               <label className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
                                 R$
                                 <input
-                                  value={precoTexto[g.productId] ?? ""}
-                                  onChange={(e) => mudarPreco(g.productId, e.target.value)}
+                                  value={precoTexto[g.faixa] ?? ""}
+                                  onChange={(e) => mudarPreco(g.faixa, e.target.value)}
                                   inputMode="decimal"
                                   className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-sm text-right tabular-nums"
                                   aria-label={`Preço de ${g.name} na troca`}
                                 />
                               </label>
-                              <button onClick={() => removerModelo(g.productId)} aria-label={`Tirar ${g.name} da troca`} className="text-gray-400 hover:text-red-600 p-1">
+                              <button onClick={() => removerFaixa(g.faixa)} aria-label={`Tirar ${g.name} da troca`} className="text-gray-400 hover:text-red-600 p-1">
                                 <Trash2 className="size-4" />
                               </button>
                             </div>
@@ -694,7 +730,10 @@ export function TrocasDoPedido({
                                     {estoque > 0 ? `${estoque} em estoque` : "sem estoque"}
                                   </span>
                                 </span>
-                                <span className="text-sm font-semibold text-brand-700 tabular-nums shrink-0">{brl(precoDoModelo(p))}</span>
+                                <span className="text-right shrink-0">
+                                  {precoDoCartao(p).varia && <span className="block text-[10px] text-gray-400">a partir de</span>}
+                                  <span className="block text-sm font-semibold text-brand-700 tabular-nums">{brl(precoDoCartao(p).min)}</span>
+                                </span>
                               </button>
                             </li>
                           );

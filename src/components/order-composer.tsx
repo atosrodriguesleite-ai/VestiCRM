@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { brl, numeroBR } from "@/lib/format";
 import { computeOrderTotals, unitPriceFor } from "@/lib/orders";
+import { precosDoTamanho } from "@/lib/preco-por-tamanho";
 import { CaixaFreteGratis, LinhaFreteGratis, CAMPO_DO_FRETE_MARCADO } from "@/components/pedido/frete-gratis";
 import {
   aplicarGradeNoPedido,
@@ -34,8 +35,27 @@ type ApiProduct = {
   wholesalePrice: number;
   minQuantity: number;
   images: { url: string }[];
-  variants: { id: string; color: string; size: string; stock: number; sobEncomenda?: boolean }[];
+  variants: {
+    id: string;
+    color: string;
+    size: string;
+    stock: number;
+    sobEncomenda?: boolean;
+    /** RN-118: preço próprio do tamanho (nulo = segue o modelo) */
+    retailPrice?: number | null;
+    wholesalePrice?: number | null;
+  }[];
 };
+
+/**
+ * RN-118: a régua de preço desta tela (`unitPriceFor`, que vira atacado a
+ * partir do mínimo do modelo) olhando os preços DO TAMANHO — o "Plus" que
+ * custa mais entra no carrinho pelo preço dele, no varejo e no atacado.
+ */
+function precoNaCentral(product: ApiProduct, quantity: number, wholesaleCustomer: boolean, variantId?: string) {
+  const v = variantId ? product.variants.find((x) => x.id === variantId) : null;
+  return unitPriceFor({ ...precosDoTamanho(product, v), minQuantity: product.minQuantity }, quantity, wholesaleCustomer);
+}
 
 /**
  * A linha do carrinho é a MESMA do montador da tela Pedidos (RN-062). A foto
@@ -133,7 +153,7 @@ export function OrderComposer({
         product,
         product.variants,
         quantidades,
-        (q) => unitPriceFor(product, q, wholesaleCustomer),
+        (q, id) => precoNaCentral(product, q, wholesaleCustomer, id),
         "recalcular"
       )
     );
@@ -166,7 +186,7 @@ export function OrderComposer({
             quantity,
             unitPrice:
               produto && quantity > 0
-                ? unitPriceFor(produto, quantity, wholesaleCustomer)
+                ? precoNaCentral(produto, quantity, wholesaleCustomer, l.variantId)
                 : l.unitPrice,
           };
         })
@@ -533,7 +553,7 @@ export function OrderComposer({
           <GradeDePecas
             produto={picking}
             quantidadesIniciais={quantidadesNoPedido(cart, picking.id)}
-            precoUnitario={(q) => unitPriceFor(picking, q, wholesaleCustomer)}
+            precoUnitario={(q, id) => precoNaCentral(picking, q, wholesaleCustomer, id)}
             jaNoPedido={pecasNoPedido(cart, picking.id) > 0}
             onCancelar={() => setPicking(null)}
             onAplicar={(q) => aplicarGrade(picking, q)}

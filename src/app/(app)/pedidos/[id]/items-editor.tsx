@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { precoSugeridoNoPedido } from "@/lib/orders";
+import { faixaDoSugerido, precoSugeridoDoTamanho, precoSugeridoNoPedido } from "@/lib/orders";
 
 /**
  * EDIÇÃO DOS ITENS DO PEDIDO — a MESMA experiência do "Novo pedido" (RN-062),
@@ -22,14 +22,16 @@ import { precoSugeridoNoPedido } from "@/lib/orders";
  * pela grade, e o salvar manda as MESMAS linhas de sempre para o PATCH.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Portal } from "@/components/portal";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Package, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { brl, numeroBR } from "@/lib/format";
 import {
   aplicarGradeNoPedido,
+  modelosPorLinha,
   pecasNoPedido,
+  precoDaCelulaNova,
   precoUnicoDoModelo,
   quantidadeDigitada,
   quantidadesNoPedido,
@@ -42,7 +44,16 @@ import { GradeDePecas, type ProdutoDaGrade } from "@/components/pedido/grade-de-
 import { useTravarFundo } from "@/components/travar-fundo";
 import { useConfirmarExtras } from "@/components/pedido/confirmar-extras";
 
-type ApiVariant = { id: string; color: string; size: string; stock: number; sobEncomenda?: boolean };
+type ApiVariant = {
+  id: string;
+  color: string;
+  size: string;
+  stock: number;
+  sobEncomenda?: boolean;
+  /** RN-118: preço próprio do tamanho (nulo = segue o modelo) */
+  retailPrice?: number | null;
+  wholesalePrice?: number | null;
+};
 type ApiProduct = ProdutoDaGrade & {
   category?: string;
   wholesalePrice: number;
@@ -129,6 +140,11 @@ export function ItemsEditor({
   // o preço POR LINHA (quando as variações do modelo divergem) também tem o
   // texto digitado guardado: controlado pelo número, a vírgula sumia ao digitar
   const [precoLinhaTexto, setPrecoLinhaTexto] = useState<Record<string, string>>({});
+  // o modelo que já mostrou preço por linha CONTINUA por linha enquanto
+  // estiver no pedido (RN-118): decidir só pelo "divergem agora" fazia os
+  // campos sumirem no meio da digitação e, na volta, mostrarem o texto antigo
+  // com outro preço gravado (achado da revisão)
+  const [porLinha, setPorLinha] = useState<ReadonlySet<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const buscaRef = useRef<HTMLInputElement>(null);
@@ -197,16 +213,27 @@ export function ItemsEditor({
    * pedido — o combinado com a cliente —, e o sugerido (RN-041) só para o
    * modelo que ainda não está nele. A grade anunciava R$ 49,90 com as linhas
    * valendo R$ 32 (prova no celular, 05/10/2026).
+   * RN-118: com preço por tamanho o "combinado" vale por FAIXA — o Plus
+   * acrescentado num pedido que só tinha o Único entra pelo preço do Plus,
+   * não pelos R$ 79,90 do Único (`precoDaCelulaNova`).
    */
-  const precoDaGrade = (produto: ApiProduct) => () =>
-    precoUnicoDoModelo(lines, produto.id) ?? precoSugerido(produto);
+  const precoDaGrade = (produto: ApiProduct) => (_q: number, variantId?: string) => {
+    const sugeridoDe = (id: string) =>
+      precoSugeridoDoTamanho(produto, produto.variants.find((v) => v.id === id), {
+        priceMode,
+        source,
+        catalogPriceMode,
+        campaignDiscount,
+      });
+    if (!variantId) return precoUnicoDoModelo(lines, produto.id) ?? precoSugerido(produto);
+    return precoDaCelulaNova(lines, produto.id, variantId, sugeridoDe);
+  };
   // a grade recebe a função com identidade estável (ela memoriza por ela)
-  const precoDaGradeAberta = useMemo(
-    () => (picking ? precoDaGrade(picking)() : 0),
+  const precoUnitarioDaGrade = useMemo(
+    () => (picking ? precoDaGrade(picking) : () => 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [picking, lines, priceMode, source, catalogPriceMode, campaignDiscount]
   );
-  const precoUnitarioDaGrade = useCallback(() => precoDaGradeAberta, [precoDaGradeAberta]);
 
   /** A peça com o teto certo para a grade: o que o pedido já segura volta ao estoque dela. */
   const comTeto = (produto: ApiProduct): ApiProduct => ({
@@ -273,6 +300,16 @@ export function ItemsEditor({
     });
     return [...porProduto.values()];
   }, [lines]);
+
+  useEffect(() => {
+    setPorLinha((prev) => {
+      const novo = modelosPorLinha(
+        prev,
+        grupos.map((g) => ({ chave: g.chave, diverge: new Set(g.idx.map((i) => lines[i]?.unitPrice)).size > 1 }))
+      );
+      return novo.size === prev.size && [...novo].every((k) => prev.has(k)) ? prev : novo;
+    });
+  }, [grupos, lines]);
 
   const pecas = lines.reduce((s, l) => s + l.quantity, 0);
   const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
@@ -395,7 +432,9 @@ export function ItemsEditor({
                 {grupos.map((g) => {
                   const linhasDoGrupo = g.idx.map((i) => lines[i]);
                   const precos = new Set(linhasDoGrupo.map((l) => l.unitPrice));
-                  const precoUnico = precos.size === 1 ? linhasDoGrupo[0].unitPrice : null;
+                  // null = preço por LINHA (divergem agora, ou já divergiram neste modelo)
+                  const precoUnico =
+                    precos.size === 1 && !porLinha.has(g.chave) ? linhasDoGrupo[0].unitPrice : null;
                   const texto = precoTexto[g.chave];
                   const valorDoGrupo = linhasDoGrupo.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
                   const pecasDoGrupo = linhasDoGrupo.reduce((s, l) => s + l.quantity, 0);
@@ -584,7 +623,8 @@ export function ItemsEditor({
                       <CartaoDaPeca
                         key={p.id}
                         produto={p}
-                        preco={precoSugerido(p)}
+                        preco={faixaDoSugerido(p, { priceMode, source, catalogPriceMode, campaignDiscount }).min}
+                        aPartirDe={faixaDoSugerido(p, { priceMode, source, catalogPriceMode, campaignDiscount }).varia}
                         noPedido={pecasNoPedido(lines, p.id)}
                         onClick={() => setPicking(comTeto(p))}
                       />
@@ -662,11 +702,14 @@ export function ItemsEditor({
 function CartaoDaPeca({
   produto,
   preco,
+  aPartirDe = false,
   noPedido,
   onClick,
 }: {
   produto: ApiProduct;
   preco: number;
+  /** RN-118: os tamanhos têm preços diferentes — o cartão diz o menor */
+  aPartirDe?: boolean;
   noPedido: number;
   onClick: () => void;
 }) {
@@ -701,6 +744,7 @@ function CartaoDaPeca({
         </span>
       </span>
       <span className="text-right shrink-0">
+        {aPartirDe && <span className="block text-[10px] text-gray-400">a partir de</span>}
         <span className="block text-sm font-semibold text-brand-700 tabular-nums">{brl(preco)}</span>
       </span>
     </button>

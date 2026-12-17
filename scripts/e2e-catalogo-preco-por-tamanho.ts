@@ -188,7 +188,7 @@ async function main() {
   conferir(!(p8b.pedido?.notes ?? "").includes("O total que a cliente viu"), "total que bate não ganha aviso");
   conferir(!(p2.pedido?.notes ?? "").includes("O total que a cliente viu"), "mensagem sem total não ganha aviso");
 
-  console.log("9) a ficha devolve ao preço do modelo o tamanho que é só daqui — e não toca no ligado à Nuvemshop");
+  console.log("9) a ficha devolve ao preço do modelo o tamanho que a pessoa esvaziou — e não toca nos outros");
   const senha = "senha-de-teste-123";
   const admin = await db.user.create({
     data: { companyId: company.id, name: "Dona", email: `dona-${marca}@teste.local`, passwordHash: await bcrypt.hash(senha, 4), role: "ADMIN" },
@@ -206,17 +206,23 @@ async function main() {
   const r9 = await fetch(`${app}/api/products/${top.id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json", cookie },
-    body: JSON.stringify({ limparPrecosDeTamanho: true }),
+    body: JSON.stringify({
+      variantStocks: (await db.productVariant.findMany({ where: { productId: top.id, size: "Plus 44/48" } })).map((v) => ({
+        id: v.id,
+        retailPrice: null,
+        wholesalePrice: null,
+      })),
+    }),
   });
   conferir(r9.ok, `a ficha aceitou (veio ${r9.status} ${r9.ok ? "" : await r9.text()})`);
   const depois = await db.productVariant.findMany({ where: { productId: top.id } });
   const plus = depois.find((v) => v.size === "Plus 44/48");
-  conferir(plus?.retailPrice === null && plus?.wholesalePrice === null, "o Plus (só daqui) voltou ao preço do modelo");
-  conferir(depois.find((v) => v.id === ligada.id)?.retailPrice === 95, "o tamanho ligado à Nuvemshop ficou com o preço dele");
+  conferir(plus?.retailPrice === null && plus?.wholesalePrice === null, "o Plus voltou ao preço do modelo");
+  conferir(depois.find((v) => v.id === ligada.id)?.retailPrice === 95, "o tamanho que não foi mexido ficou com o preço dele");
   const modelo = await db.product.findUnique({ where: { id: top.id } });
   conferir(modelo?.retailPrice === 79.9 && modelo?.wholesalePrice === 50 && modelo?.name === "Top Kesia", "o modelo não foi tocado");
   conferir(
-    (await db.commEvent.count({ where: { companyId: company.id, type: "produtos.preco-de-tamanho-removido" } })) === 1,
+    (await db.commEvent.count({ where: { companyId: company.id, type: "produtos.preco-de-tamanho" } })) === 1,
     "ficou registrado na Central de Comunicação"
   );
   const p9 = await pedir({}, [{ size: "Plus 44/48", quantity: 1 }]);

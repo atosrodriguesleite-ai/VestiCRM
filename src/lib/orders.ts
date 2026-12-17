@@ -1,6 +1,7 @@
 import { precoComDesconto } from "./catalogo/condicoes-da-campanha";
 import type { OrderStatus, PaymentMethod, Prisma } from "@prisma/client";
 import { dataDoDia, diaSP } from "./dia";
+import { precosDoTamanho } from "./preco-por-tamanho";
 
 export const orderStatusLabel: Record<OrderStatus, string> = {
   ORCAMENTO: "Orçamento",
@@ -529,6 +530,40 @@ export function precoSugeridoNoPedido(
         ? (pedido.catalogPriceMode ?? "VAREJO")
         : "ATACADO");
   return precoComDesconto(catalogPrice(produto, modo), pedido.campaignDiscount ?? 0);
+}
+
+/**
+ * RN-118 · O preço sugerido de UM TAMANHO: a mesma régua de cima
+ * (`precoSugeridoNoPedido`), olhando o preço próprio do tamanho quando ele
+ * existe. É o que as telas internas (Novo pedido, Editar itens, troca) usam
+ * para a célula da grade — sugerir o preço do MODELO para o "Plus" que custa
+ * mais era cobrar a menos sem ninguém ver.
+ */
+export function precoSugeridoDoTamanho(
+  produto: { retailPrice: number; wholesalePrice: number },
+  variacao: { retailPrice?: number | null; wholesalePrice?: number | null } | null | undefined,
+  pedido: Parameters<typeof precoSugeridoNoPedido>[1] = {}
+): number {
+  return precoSugeridoNoPedido(precosDoTamanho(produto, variacao), pedido);
+}
+
+/**
+ * A faixa de preço sugerido de uma peça, para o cartão da busca: com
+ * tamanhos de preços diferentes ele diz "a partir de" o menor (RN-118).
+ */
+export function faixaDoSugerido(
+  produto: {
+    retailPrice: number;
+    wholesalePrice: number;
+    variants: readonly { retailPrice?: number | null; wholesalePrice?: number | null }[];
+  },
+  pedido: Parameters<typeof precoSugeridoNoPedido>[1] = {}
+): { min: number; varia: boolean } {
+  const precos = produto.variants.length
+    ? produto.variants.map((v) => precoSugeridoDoTamanho(produto, v, pedido))
+    : [precoSugeridoNoPedido(produto, pedido)];
+  const min = Math.min(...precos);
+  return { min, varia: precos.some((p) => Math.abs(p - min) >= 0.005) };
 }
 
 /* ---- QUAL COBRANÇA VIRA "PAGO" AO MARCAR NA MÃO (RN-047) --------------- */

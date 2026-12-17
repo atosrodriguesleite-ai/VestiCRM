@@ -171,7 +171,8 @@ describe("o pedido colado do WhatsApp cobra pela tabela CERTA", () => {
       "src/app/(app)/pedidos/new-order.tsx",
     ]) {
       const fonte = ler(tela);
-      expect(fonte).toContain("precoSugeridoNoPedido");
+      // RN-118: a régua por TAMANHO é a mesma `precoSugeridoNoPedido`, por dentro
+      expect(fonte).toMatch(/precoSugerido(NoPedido|DoTamanho)/);
       // nenhuma conta caseira de preço sobrou por perto
       expect(fonte).not.toContain("wholesalePrice > 0 ? p.wholesalePrice");
     }
