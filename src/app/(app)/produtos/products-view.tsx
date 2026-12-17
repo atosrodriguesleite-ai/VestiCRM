@@ -1250,7 +1250,11 @@ function ProductDetailModal({
           </div>
         )}
 
-        <div className="grid md:grid-cols-2 gap-5">
+        {/* `grid-cols-1` não é enfeite: sem ele a coluna do celular é "auto" e
+            cresce até o MAIOR pedaço que não quebra linha (a caixa "sob
+            encomenda", a linha de cor × tamanho) — a ficha inteira ficava mais
+            larga que a tela e os campos saíam cortados à direita. */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-3">
             <div>
               <label className={label}>Nome</label>
@@ -1503,7 +1507,7 @@ function ProductDetailModal({
                 {product.variants
                   .filter((v) => !removedIds.includes(v.id))
                   .map((v) => (
-                    <div key={v.id} className="flex items-center gap-2 px-3 py-1.5">
+                    <div key={v.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5">
                       {semCores ? (
                         // loja sem cores mostra só o tamanho
                         <span className="text-xs font-medium flex-1 min-w-0 truncate">
@@ -1517,7 +1521,7 @@ function ProductDetailModal({
                               setVcores((c) => ({ ...c, [v.id]: e.target.value }))
                             }
                             title="Trocar a cor desta variação — o catálogo atualiza na hora"
-                            className={`flex-1 min-w-0 rounded-lg border px-1.5 py-1 text-xs font-medium outline-none focus:border-brand-400 ${
+                            className={`flex-1 min-w-[4.5rem] rounded-lg border px-1.5 py-1 text-xs font-medium outline-none focus:border-brand-400 ${
                               (vcores[v.id] ?? v.color) !== v.color
                                 ? "border-amber-300 bg-amber-50 text-amber-900"
                                 : "border-transparent bg-transparent hover:border-gray-200"
@@ -1543,14 +1547,21 @@ function ProductDetailModal({
                         }
                         placeholder="SKU"
                         title="SKU da variação — usado pra vincular com a loja online (Nuvemshop)"
-                        className="w-24 rounded-lg border border-gray-200 px-2 py-1 text-[11px] outline-none focus:border-brand-400"
+                        // divide o espaço com a cor (que tem um mínimo): com largura
+                        // fixa, tamanho de nome comprido ("Plus 44/48") deixava a
+                        // cor com uma letra só
+                        className="flex-1 min-w-0 max-w-24 rounded-lg border border-gray-200 px-2 py-1 text-[11px] outline-none focus:border-brand-400"
                       />
                       {(v.precoProprio?.varejo || v.precoProprio?.atacado) && (
                         // RN-118: este tamanho tem preço próprio — é o que o
                         // catálogo cobra por ele, não o preço do modelo
+                        // Vai numa linha SÓ DELE, embaixo: na mesma linha ele
+                        // espremia a cor até sumir e, no celular, esticava a
+                        // ficha para fora da tela.
+                        <span className="order-last basis-full leading-none">
                         <span
                           data-testid="preco-proprio"
-                          className="rounded-full bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-100 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0"
+                          className="inline-block rounded-full bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-100 px-1.5 py-0.5 text-[10px] font-medium"
                           title="Preço próprio deste tamanho: é o que o catálogo cobra por ele, no lugar do preço do modelo"
                         >
                           {[
@@ -1559,6 +1570,7 @@ function ProductDetailModal({
                           ]
                             .filter(Boolean)
                             .join(" · ")}
+                        </span>
                         </span>
                       )}
                       {etiquetas && v.barcode && (
@@ -2364,7 +2376,7 @@ function NewProductModal({
           </button>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-4">
             <div>
               <label className={label}>Nome *</label>
