@@ -2045,6 +2045,42 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   pelas três portas: tela do pedido, Pix do gateway e loja online. O aparelho
   precisa estar inscrito (Configurações → notificações de venda; iPhone só
   com o app na tela inicial) e as chaves VAPID precisam existir na Vercel.
+  **RN-118 · O AVISO DE VENDA QUE NÃO CHEGA NÃO FICA MUDO: O APARELHO
+  REGRAVA A INSCRIÇÃO, A FALHA DEIXA RASTRO E EXISTE UM TESTE**
+  (`lib/push-aparelho.ts` + `lib/push.ts`, rota `/api/push/teste`,
+  `components/registrar-sw.tsx`, cartão `configuracoes/sale-notifications.tsx`,
+  17/12/2026): relato do dono — *"fiz vendas e não caiu notificação"*. O
+  caminho da venda paga estava inteiro nas três portas; o que não existia
+  era **como saber**. Três buracos, lidos no código (a causa em produção NÃO
+  foi confirmada — daqui não se vê a Vercel): (1) o cartão dizia "ativadas
+  neste aparelho" olhando **só o aparelho**; o servidor apaga a inscrição
+  quando o serviço de push responde que ela morreu (404/410), e ninguém a
+  gravava de novo — a tela seguia verde e nenhum aviso chegava; (2) **toda
+  outra falha era engolida** (chave recusada, serviço fora do ar, tempo
+  esgotado): nenhuma linha em lugar nenhum; (3) não havia como testar sem
+  fazer uma venda. Agora: **o aparelho mantém a inscrição em dia**
+  (`manterInscricaoEmDia`, de carona em todo carregamento da área logada,
+  com freio de 6 h no aparelho): só age em quem JÁ deu a permissão (nunca
+  pede permissão sozinho), regrava a inscrição no servidor, e refaz a que
+  sumiu do aparelho ou foi feita com OUTRA chave (`mesmaChave` — chave
+  trocada no servidor faz todo envio ser recusado); nunca lança.
+  **O cartão confere o SERVIDOR antes de dizer "ativadas"** (a mesma função,
+  forçada) e ganhou **"Enviar notificação de teste"** — manda para os
+  aparelhos de QUEM PEDIU e diz em português o que o serviço respondeu
+  (`fraseDoTeste`: servidor sem chave, nenhum aparelho inscrito, enviado,
+  inscrição vencida, recusa com o código). **O envio CONTA**
+  (`ResultadoDoEnvio`: enviadas, inscrições, vencidas, falhas e o primeiro
+  motivo) e **o aviso de venda que não chegou a algum aparelho inscrito vira
+  linha na Central de Comunicação da loja** (`push.venda-nao-entregue`, com
+  o número do pedido e as contagens, sem dado da cliente); loja sem ninguém
+  inscrito e servidor sem chave não registram (seria uma linha por venda).
+  **Limites ditos**: "enviado" quer dizer que o serviço de push (Apple,
+  Google) ACEITOU — o celular ainda pode calar por modo Foco, notificação do
+  app desligada nos ajustes ou economia de bateria, e isso o sistema não
+  vê; no iPhone refazer a inscrição sozinho pode ser recusado (exige toque)
+  — aí o cartão mostra "Ativar" de novo; o aparelho só se conserta quando
+  alguém ABRE o sistema nele; venda a prazo (RN-069) não é "pago" e não
+  avisa; e nada aqui foi testado num celular de verdade.
   **RN-091 · FUNIL EDITÁVEL — O CARTÃO ANDA PELA ETAPA ESCOLHIDA, NUNCA PELO
   NOME** (`lib/funil/etapas-regra.ts` + `lib/funil/editor.ts`, botão
   "Editar etapas" na tela Funil, 21/10/2026, ADR-020): pedido da Sutilli

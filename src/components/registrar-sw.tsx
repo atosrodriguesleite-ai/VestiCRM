@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { manterInscricaoEmDia } from "@/lib/push-aparelho";
 
 /**
  * RN-095 · Registra o service worker para TODA a equipe logada.
@@ -19,9 +20,15 @@ import { useEffect } from "react";
 export function RegistrarServiceWorker() {
   useEffect(() => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      // sem registro, sem página de reserva — e nada mais muda
-    });
+    navigator.serviceWorker
+      .register("/sw.js")
+      .catch(() => {
+        // sem registro, sem página de reserva — e nada mais muda
+      })
+      // RN-118: o aparelho que já tem as notificações ligadas regrava a
+      // inscrição no servidor (com freio) — a que o servidor apagou volta sozinha
+      .then(() => manterInscricaoEmDia())
+      .catch(() => {});
   }, []);
   return null;
 }

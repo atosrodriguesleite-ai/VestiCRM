@@ -10,15 +10,8 @@
 import { useEffect, useState } from "react";
 import { Bell, BellOff, BellRing, CheckCircle2, Loader2 } from "lucide-react";
 import { Card } from "@/components/ui";
+import { chaveEmBytes, fraseDoTeste, manterInscricaoEmDia, type ResultadoDoTeste } from "@/lib/push-aparelho";
 
-function urlBase64ToUint8Array(base64: string) {
-  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
-  const b64 = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(b64);
-  const arr = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
-  return arr;
-}
 
 type State =
   | "loading"
@@ -33,6 +26,29 @@ type State =
 export function SaleNotifications() {
   const [state, setState] = useState<State>("loading");
   const [error, setError] = useState("");
+  // RN-118: o resultado do "Enviar notificação de teste"
+  const [teste, setTeste] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [testando, setTestando] = useState(false);
+
+  async function testar() {
+    setTeste(null);
+    setTestando(true);
+    try {
+      // primeiro garante que ESTE aparelho está gravado no servidor
+      await manterInscricaoEmDia({ forcar: true });
+      const res = await fetch("/api/push/teste", { method: "POST" });
+      if (res.status === 401) {
+        setTeste({ ok: false, texto: "Sua sessão venceu. Entre de novo e repita o teste." });
+        return;
+      }
+      if (!res.ok) throw new Error("teste");
+      setTeste(fraseDoTeste((await res.json()) as ResultadoDoTeste));
+    } catch {
+      setTeste({ ok: false, texto: "Não deu para enviar o teste (sem conexão?). Tente de novo." });
+    } finally {
+      setTestando(false);
+    }
+  }
 
   useEffect(() => {
     (async () => {
@@ -62,7 +78,17 @@ export function SaleNotifications() {
       }
       const reg = await navigator.serviceWorker.register("/sw.js");
       const sub = await reg.pushManager.getSubscription();
-      setState(sub && Notification.permission === "granted" ? "on" : "off");
+      if (!sub || Notification.permission !== "granted") {
+        setState("off");
+        return;
+      }
+      // RN-118: "ativadas" só vale se o SERVIDOR também tem este aparelho.
+      // Antes a tela olhava só o aparelho, e dizia "ativadas" com a
+      // inscrição já apagada no servidor — nenhum aviso chegava.
+      const situacao = await manterInscricaoEmDia({ forcar: true });
+      setState(situacao === "em-dia" || situacao === "falhou" ? "on" : "off");
+      if (situacao === "falhou")
+        setError("Não deu para conferir este aparelho no servidor agora. Use o teste abaixo para ter certeza.");
     })().catch(() => setState("off"));
   }, []);
 
@@ -80,7 +106,7 @@ export function SaleNotifications() {
       await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(key),
+        applicationServerKey: chaveEmBytes(key) as BufferSource,
       });
       const json = sub.toJSON();
       const res = await fetch("/api/push/subscribe", {
@@ -145,6 +171,31 @@ export function SaleNotifications() {
             <BellOff className="size-3.5" />
             Desativar
           </button>
+        </div>
+      )}
+
+      {state === "on" && (
+        <div className="mt-3">
+          <button
+            onClick={testar}
+            disabled={testando}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-sm font-medium px-3 py-2 transition disabled:opacity-60"
+          >
+            {testando ? <Loader2 className="size-4 animate-spin" /> : <Bell className="size-4" />}
+            Enviar notificação de teste
+          </button>
+          {teste && (
+            <p
+              role="status"
+              className={`text-sm mt-2 rounded-xl px-3 py-2 border ${
+                teste.ok
+                  ? "text-emerald-800 bg-emerald-50 border-emerald-100"
+                  : "text-rose-700 bg-rose-50 border-rose-100"
+              }`}
+            >
+              {teste.texto}
+            </p>
+          )}
         </div>
       )}
 
