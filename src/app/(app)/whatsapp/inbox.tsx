@@ -4276,12 +4276,27 @@ export function Inbox({
                             }
                           : undefined
                       }
-                      className={`relative max-w-[80%] rounded-2xl px-3.5 py-2 text-sm shadow-sm transition-transform duration-100 ${
+                      // FIGURINHA: um toque simples abre o menu (com o "Salvar
+                      // nas figurinhas da loja" em primeiro). No celular o
+                      // toque longo era tomado pela prévia do aparelho.
+                      onClick={
+                        ehFigurinha(m) && !isTemp && !editando && !marcandoTexto
+                          ? () => abrirMenuDaMensagem(m)
+                          : undefined
+                      }
+                      className={`relative max-w-[80%] rounded-2xl text-sm transition-transform duration-100 ${
+                        // a figurinha não tem balão colorido, como no WhatsApp
+                        ehFigurinha(m) && !m.revoked
+                          ? "px-1 py-1 cursor-pointer"
+                          : "px-3.5 py-2 shadow-sm"
+                      } ${
                         // `touch-pan-y` deixa o gesto na nossa mão; em modo
                         // seleção ele sai para o dedo poder arrastar as alças
                         marcandoTexto ? "ring-2 ring-amber-400" : "touch-pan-y"
                       } ${
-                        mine
+                        ehFigurinha(m) && !m.revoked
+                          ? "bg-transparent text-ink select-none"
+                          : mine
                           ? // SELECIONAR E COPIAR TAMBÉM O QUE A LOJA MANDOU
                             // (pedido do dono, 26/08/2026). A bolha da loja
                             // era a ÚNICA com `select-none`: veio junto do
@@ -4491,7 +4506,7 @@ export function Inbox({
                       {!editando && (
                         <p
                           title={mine ? reciboTitle : undefined}
-                          className={`text-[10px] mt-1 text-right flex items-center gap-1 justify-end flex-wrap ${mine ? "text-white/60" : "text-gray-300"}`}
+                          className={`text-[10px] mt-1 text-right flex items-center gap-1 justify-end flex-wrap ${ehFigurinha(m) && !m.revoked ? "text-gray-400" : mine ? "text-white/60" : "text-gray-300"}`}
                         >
                           {/* QUEM RESPONDEU — informação só da equipe: nunca
                               vai junto no texto que a cliente recebe */}
@@ -5496,6 +5511,46 @@ export function Inbox({
               ))}
             </div>
           )}
+          {/* figurinha: salvar é o PRIMEIRO item, em destaque (relato do dono,
+              18/12/2026: "não aparece a opção de salvar") */}
+          {ehFigurinha(actionMsg) &&
+            actionMsg.mediaUrl &&
+            !actionMsg.revoked &&
+            !actionMsg.id.startsWith("temp-") && (
+              <button
+                disabled={salvandoFigurinha}
+                onClick={async () => {
+                  const id = actionMsg.id;
+                  setSalvandoFigurinha(true);
+                  try {
+                    const res = await fetch("/api/figurinhas", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ messageId: id }),
+                    });
+                    const j = (await res.json().catch(() => ({}))) as {
+                      jaExistia?: boolean;
+                      error?: string;
+                    };
+                    setAviso(
+                      res.ok
+                        ? j.jaExistia
+                          ? "Essa figurinha já estava salva."
+                          : "Figurinha salva. Ela está na aba Figurinhas do emoji."
+                        : (j.error ?? "Não deu para salvar a figurinha.")
+                    );
+                  } catch {
+                    setAviso("Não deu para salvar a figurinha (sem conexão?).");
+                  } finally {
+                    setSalvandoFigurinha(false);
+                    setActionMsg(null);
+                  }
+                }}
+                className="w-full flex items-center gap-3 rounded-xl bg-brand-50 px-3 py-3 text-left text-sm font-semibold text-brand-700 hover:bg-brand-100 disabled:opacity-60 mt-1"
+              >
+                <Smile className="size-4 text-brand-600" /> Salvar nas figurinhas da loja
+              </button>
+            )}
           {/* Responder: qualquer mensagem (sua ou do cliente) */}
           {actionMsg.kind !== "NOTE" && (
             <button
@@ -5573,44 +5628,6 @@ export function Inbox({
               ABRIA a foto e não havia como guardar (pedido do dono,
               26/08/2026). */}
           {/* RN-119: guardar a figurinha (da cliente ou nossa) na coleção da loja */}
-          {ehFigurinha(actionMsg) &&
-            actionMsg.mediaUrl &&
-            !actionMsg.revoked &&
-            !actionMsg.id.startsWith("temp-") && (
-              <button
-                disabled={salvandoFigurinha}
-                onClick={async () => {
-                  const id = actionMsg.id;
-                  setSalvandoFigurinha(true);
-                  try {
-                    const res = await fetch("/api/figurinhas", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ messageId: id }),
-                    });
-                    const j = (await res.json().catch(() => ({}))) as {
-                      jaExistia?: boolean;
-                      error?: string;
-                    };
-                    setAviso(
-                      res.ok
-                        ? j.jaExistia
-                          ? "Essa figurinha já estava salva."
-                          : "Figurinha salva. Ela está na aba Figurinhas do emoji."
-                        : (j.error ?? "Não deu para salvar a figurinha.")
-                    );
-                  } catch {
-                    setAviso("Não deu para salvar a figurinha (sem conexão?).");
-                  } finally {
-                    setSalvandoFigurinha(false);
-                    setActionMsg(null);
-                  }
-                }}
-                className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-60"
-              >
-                <Smile className="size-4 text-gray-400" /> Salvar nas figurinhas da loja
-              </button>
-            )}
           {actionMsg.mediaUrl &&
             actionMsg.mediaType !== "TEXT" &&
             !actionMsg.id.startsWith("temp-") && (
