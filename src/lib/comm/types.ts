@@ -14,6 +14,8 @@ export type OutboundPayload = {
   text?: string;
   mediaType?: MessageMedia;
   mediaUrl?: string;
+  /** RN-119: a imagem é uma FIGURINHA e sai como figurinha, não como foto */
+  figurinha?: boolean;
   fileName?: string;
   templateName?: string;
   /**

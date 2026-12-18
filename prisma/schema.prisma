@@ -16,6 +16,7 @@ datasource db {
 // ---------------------------------------------------------------------------
 model Company {
   id                String   @id @default(cuid())
+  figurinhas        Figurinha[] // RN-119: as figurinhas salvas da loja
   name              String
   slug              String   @unique
   plan              String   @default("pro")
@@ -3984,4 +3985,24 @@ model CalendarioTarefa {
   createdAt    DateTime         @default(now())
 
   @@index([eventoId])
+}
+
+// RN-119: FIGURINHA SALVA DA LOJA. A coleção é da loja (a Central é
+// compartilhada), a imagem é WebP em data-URL (dívida nº 1, com teto de
+// tamanho e de quantidade) e a impressão digital do conteúdo impede a mesma
+// figurinha duas vezes.
+model Figurinha {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  dataUrl     String // "data:image/webp;base64,..."
+  hash        String // sha256 do conteúdo
+  animada     Boolean  @default(false)
+  bytes       Int
+  criadaPorId String?
+  criadaPor   String? // o nome de quem salvou, congelado
+  createdAt   DateTime @default(now())
+
+  @@unique([companyId, hash])
+  @@index([companyId, createdAt])
 }

@@ -7,6 +7,7 @@ import {
   evoSendText,
   evoSendMedia,
   evoSendAudio,
+  evoSendSticker,
   jidDeNumero,
 } from "./evolution";
 
@@ -144,6 +145,9 @@ export class EvolutionProvider implements CommProvider {
     if (mt && mt !== "TEXT" && mt !== "TEMPLATE" && payload.mediaUrl) {
       if (mt === "AUDIO") {
         res = await evoSendAudio(this.instance!, number, payload.mediaUrl);
+      } else if (mt === "IMAGE" && payload.figurinha) {
+        // RN-119: figurinha sai como figurinha (sem legenda, sem moldura de foto)
+        res = await evoSendSticker(this.instance!, number, payload.mediaUrl);
       } else {
         const kind = mt === "IMAGE" ? "image" : mt === "VIDEO" ? "video" : "document";
         res = await evoSendMedia(

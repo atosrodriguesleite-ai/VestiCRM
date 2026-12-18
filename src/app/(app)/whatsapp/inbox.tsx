@@ -72,6 +72,8 @@ import {
 import { ContactPanel } from "./contact-panel";
 import { NovoContato } from "./novo-contato";
 import { SeletorDeEmoji } from "./seletor-de-emoji";
+import { PainelDeFigurinhas, enderecoDaFigurinha } from "./figurinhas";
+import { ehFigurinha, MARCADOR_DA_FIGURINHA } from "@/lib/figurinhas-regra";
 import { orderNumber } from "@/lib/orders";
 import {
   formatPhone,
@@ -401,6 +403,10 @@ function MediaContent({
       </span>
     );
   }
+  // RN-119: figurinha é figurinha — pequena, inteira, sem o zoom de foto
+  if (ehFigurinha(m) && m.mediaUrl) {
+    return <img src={m.mediaUrl} alt="Figurinha" className="size-32 object-contain mb-1" />;
+  }
   if (m.mediaType === "IMAGE" && m.mediaUrl) {
     return (
       <img
@@ -715,6 +721,9 @@ export function Inbox({
   const [showTemplates, setShowTemplates] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
+  // RN-119: o painel do emoji tem duas abas — emoji e as figurinhas da loja
+  const [abaDoEmoji, setAbaDoEmoji] = useState<"emoji" | "figurinhas">("emoji");
+  const [salvandoFigurinha, setSalvandoFigurinha] = useState(false);
   const [showOrder, setShowOrder] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [showContact, setShowContact] = useState(false);
@@ -4775,10 +4784,48 @@ export function Inbox({
               )}
               {/* seletor de emoji 😊 — com barra de pesquisa */}
               {showEmoji && (
-                <SeletorDeEmoji
-                  onEscolher={insertEmoji}
-                  className="absolute bottom-full left-3 right-3 sm:right-auto sm:w-96 mb-1"
-                />
+                <div className="absolute bottom-full left-3 right-3 sm:right-auto sm:w-96 mb-1 z-20 flex flex-col gap-1">
+                  {/* RN-119: emoji e figurinhas no MESMO botão — a barra de
+                      ícones do celular não tem lugar para mais um */}
+                  {!noteMode && (
+                    <div className="self-start flex gap-0.5 rounded-xl border border-gray-100 bg-white p-0.5 shadow-pop">
+                      {(["emoji", "figurinhas"] as const).map((aba) => (
+                        <button
+                          key={aba}
+                          type="button"
+                          onClick={() => setAbaDoEmoji(aba)}
+                          aria-pressed={abaDoEmoji === aba}
+                          className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                            abaDoEmoji === aba
+                              ? "bg-brand-600 text-white"
+                              : "text-gray-500 hover:bg-gray-50"
+                          }`}
+                        >
+                          {aba === "emoji" ? "Emoji" : "Figurinhas"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {abaDoEmoji === "figurinhas" && !noteMode ? (
+                    <PainelDeFigurinhas
+                      usuarioId={currentUserId}
+                      gerencia={podeGerenciar}
+                      onEnviar={(f) => {
+                        setShowEmoji(false);
+                        // a tela manda só o id: a imagem sai do banco, no servidor
+                        void sendPayload({
+                          kind: "TEXT",
+                          mediaType: "IMAGE",
+                          body: MARCADOR_DA_FIGURINHA,
+                          mediaUrl: enderecoDaFigurinha(f.id),
+                          figurinhaId: f.id,
+                        });
+                      }}
+                    />
+                  ) : (
+                    <SeletorDeEmoji onEscolher={insertEmoji} />
+                  )}
+                </div>
               )}
               {/* editor das mensagens automáticas (catálogo + pedido) */}
               {showCatMsgEdit && (
@@ -5515,6 +5562,45 @@ export function Inbox({
               como arquivo, com nome e extensão — sem isso o navegador só
               ABRIA a foto e não havia como guardar (pedido do dono,
               26/08/2026). */}
+          {/* RN-119: guardar a figurinha (da cliente ou nossa) na coleção da loja */}
+          {ehFigurinha(actionMsg) &&
+            actionMsg.mediaUrl &&
+            !actionMsg.revoked &&
+            !actionMsg.id.startsWith("temp-") && (
+              <button
+                disabled={salvandoFigurinha}
+                onClick={async () => {
+                  const id = actionMsg.id;
+                  setSalvandoFigurinha(true);
+                  try {
+                    const res = await fetch("/api/figurinhas", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ messageId: id }),
+                    });
+                    const j = (await res.json().catch(() => ({}))) as {
+                      jaExistia?: boolean;
+                      error?: string;
+                    };
+                    setAviso(
+                      res.ok
+                        ? j.jaExistia
+                          ? "Essa figurinha já estava salva."
+                          : "Figurinha salva. Ela está na aba Figurinhas do emoji."
+                        : (j.error ?? "Não deu para salvar a figurinha.")
+                    );
+                  } catch {
+                    setAviso("Não deu para salvar a figurinha (sem conexão?).");
+                  } finally {
+                    setSalvandoFigurinha(false);
+                    setActionMsg(null);
+                  }
+                }}
+                className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+              >
+                <Smile className="size-4 text-gray-400" /> Salvar figurinha
+              </button>
+            )}
           {actionMsg.mediaUrl &&
             actionMsg.mediaType !== "TEXT" &&
             !actionMsg.id.startsWith("temp-") && (

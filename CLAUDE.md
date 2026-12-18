@@ -2519,6 +2519,48 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   código antigo deixava solto, o novo liga — inclusive o eco do celular).
   **Limite**: as respostas que chegaram antes do conserto ficam soltas (o
   aviso não é guardado, não há de onde reler a citação).
+  **RN-119 · FIGURINHAS DA LOJA NA CENTRAL: SALVAS UMA VEZ, DE TODA A
+  EQUIPE, E SAEM COMO FIGURINHA DE VERDADE** (`lib/figurinhas-regra.ts` pura
+  + `lib/figurinhas.ts`, tabela `Figurinha`, rotas `/api/figurinhas`,
+  `evoSendSticker`, painel `whatsapp/figurinhas.tsx`, 18/12/2026): pedido do
+  dono com o print do WhatsApp — *"essas figurinhas… queria que fosse
+  possível salvar e utilizar elas nas conversas com os clientes"*. A
+  figurinha que a cliente mandava já chegava (imagem com o texto
+  `[figurinha]`, a marca do leitor do webhook — `ehFigurinha`; nenhuma
+  coluna nova na mensagem), mas não dava para guardar nem para mandar.
+  Agora: (1) **a coleção é da LOJA** (a Central é compartilhada, a régua da
+  fixada e da favorita): toda a equipe vê, salva e usa; apaga quem salvou
+  ou a gerência; (2) **dois jeitos de salvar**: pelo menu da mensagem,
+  "Salvar figurinha" (a que a cliente mandou, a que a loja mandou pelo
+  celular, a do histórico — só de conversa que a pessoa enxerga,
+  `conversationScope`); e pelo "+" do painel, subindo uma imagem, que o
+  SERVIDOR transforma em WebP de 512 × 512, inteira e com fundo
+  transparente (`prepararFigurinha`); o WebP que já é figurinha entra como
+  está, e a animada continua animada; (3) **o painel mora no botão do
+  emoji**, em duas abas (Emoji · Figurinhas) — a barra de ícones do celular
+  não tem lugar para mais um botão; um toque envia; nota interna não leva
+  figurinha; (4) **sai como figurinha, não como foto**: a tela manda só o
+  `figurinhaId`, a porta de mensagens busca a imagem no banco pela loja da
+  sessão (RN-013) e o motor marca o envio (`OutboundPayload.figurinha`,
+  também no reenvio) — o provedor usa a rota de figurinha do servidor
+  (`POST /message/sendSticker/{instância}`, corpo `{ number, sticker }` em
+  base64, conferido no código-fonte do Evolution); na bolha ela aparece
+  pequena e inteira, sem o zoom de foto; (5) **nada entra pelo rótulo**: o
+  arquivo é conferido pelo CONTEÚDO (`ehWebp` + sharp), a mesma figurinha
+  salva duas vezes fica UMA (impressão digital do conteúdo, única por loja)
+  e há **tetos** porque elas moram no banco (dívida nº 1): 600 KB por
+  figurinha e 120 por loja. A imagem da grade sai por
+  `/api/figurinhas/<id>/img` (privada, imutável, `nosniff`). **Limites
+  ditos**: cada figurinha ENVIADA guarda a própria cópia na mensagem (apagar
+  da coleção não quebra o histórico, mas pesa no banco); não há pastas nem
+  busca; a figurinha criada de uma imagem é sempre parada (GIF vira o
+  primeiro quadro); pela API oficial da Meta ela sai como imagem comum;
+  **quem decide o que é apropriado mandar à cliente é a loja** — a coleção
+  é de todos e não tem aprovação; e o envio como figurinha foi lido no
+  código do servidor e testado contra um servidor de mentira, **não contra
+  o WhatsApp de verdade** — a versão do Evolution em produção pode não ter
+  a rota (aí a bolha fica ⚠️ com a recusa). Guardado em
+  `figurinhas.test.ts`.
   **Reagir com emoji** (25/08/2026): o mesmo gesto do aplicativo — o emoji
   fica GRUDADO na mensagem (uma reação de cada lado: `Message.reaction` da
   cliente, `Message.reactionStore` da loja), nunca vira bolha nova. A reação

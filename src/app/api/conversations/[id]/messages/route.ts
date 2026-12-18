@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { sendMessage } from "@/lib/comm/engine";
 import { concluirTarefasDeContato } from "@/lib/contato-feito";
 import { conversationScope } from "@/lib/scope";
+import { MARCADOR_DA_FIGURINHA } from "@/lib/figurinhas-regra";
 
 const schema = z.object({
   body: z.string().min(1),
@@ -17,6 +18,9 @@ const schema = z.object({
   mediaUrl: z.string().max(6_000_000).optional(),
   fileName: z.string().optional(),
   replyToId: z.string().optional(),
+  // RN-119: mandar uma figurinha SALVA da loja. A tela manda só o id: a
+  // imagem sai do banco, recortada pela loja, nunca do navegador.
+  figurinhaId: z.string().max(60).optional(),
 });
 
 /**
@@ -52,6 +56,23 @@ export async function POST(
         { error: "Esta conversa não está mais com você." },
         { status: 403 }
       );
+    }
+
+    if (parsed.data.figurinhaId) {
+      const fig = await db.figurinha.findFirst({
+        where: { id: parsed.data.figurinhaId, companyId: user.companyId },
+        select: { dataUrl: true },
+      });
+      if (!fig)
+        return NextResponse.json(
+          { error: "Essa figurinha não existe mais. Atualize a lista." },
+          { status: 404 }
+        );
+      parsed.data.kind = "TEXT";
+      parsed.data.body = MARCADOR_DA_FIGURINHA;
+      parsed.data.mediaType = "IMAGE";
+      parsed.data.mediaUrl = fig.dataUrl;
+      parsed.data.fileName = undefined;
     }
 
     // mídia (áudio/foto/vídeo/arquivo) sai em SEGUNDO PLANO: a resposta volta

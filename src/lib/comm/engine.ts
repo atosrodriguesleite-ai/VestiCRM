@@ -1,3 +1,4 @@
+import { ehFigurinha } from "../figurinhas-regra";
 import { after } from "next/server";
 import { db } from "../db";
 import { avancarFunil } from "../funil-auto";
@@ -213,6 +214,7 @@ export async function sendMessage(input: SendMessageInput): Promise<Message> {
         text: input.mediaType && input.mediaType !== "TEXT" ? undefined : input.body,
         mediaType: input.mediaType,
         mediaUrl: input.mediaUrl,
+        figurinha: ehFigurinha({ mediaType: input.mediaType, body: input.body }),
         fileName: input.fileName,
         replyTo,
       });
@@ -414,6 +416,7 @@ export async function resendMessage(
     text: message.mediaType === "TEXT" ? message.body : undefined,
     mediaType: message.mediaType,
     mediaUrl: message.mediaUrl ?? undefined,
+    figurinha: ehFigurinha(message),
   });
 
   await logEvent({

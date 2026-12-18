@@ -446,6 +446,23 @@ export async function evoSendMedia(
 }
 
 /**
+ * Envia uma FIGURINHA (RN-119). A rota `sendSticker` do servidor recebe a
+ * imagem em base64 e a manda como figurinha de verdade (conferido no
+ * código-fonte do Evolution: `POST /message/sendSticker/{instância}`,
+ * corpo `{ number, sticker }`; WebP animado continua animado).
+ */
+export async function evoSendSticker(instance: string, number: string, dataUrlOrLink: string) {
+  const sticker = splitDataUrl(dataUrlOrLink)?.base64 ?? dataUrlOrLink;
+  return evo<{ key?: { id?: string } }>(
+    "POST",
+    `/message/sendSticker/${instance}`,
+    { number, sticker },
+    EVO_MEDIA_TIMEOUT_MS,
+    true // RN-048
+  );
+}
+
+/**
  * Envia áudio de voz (PTT) pelo número conectado (data URL base64 ou link).
  * `encoding: true` faz o servidor converter para o formato de voz do WhatsApp
  * (ogg/opus) — o navegador grava em webm, que o WhatsApp recusa sem conversão.
