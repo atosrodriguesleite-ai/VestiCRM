@@ -1,5 +1,5 @@
 /**
- * A INSCRIÇÃO DE PUSH DESTE APARELHO, MANTIDA EM DIA (RN-118).
+ * A INSCRIÇÃO DE PUSH DESTE APARELHO, MANTIDA EM DIA (RN-120).
  *
  * Relato do dono (17/12/2026): "fiz vendas e não caiu notificação". A tela de
  * Configurações dizia "ativadas neste aparelho" olhando SÓ o aparelho; o

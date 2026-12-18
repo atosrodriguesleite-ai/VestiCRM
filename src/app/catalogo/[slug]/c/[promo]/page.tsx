@@ -15,6 +15,8 @@ import { vendeSobEncomenda } from "@/lib/sob-encomenda";
 import { categoriasSobEncomenda } from "@/lib/sob-encomenda-data";
 import { ondeNaoEscondePorEstoque } from "@/lib/catalogo/sob-encomenda-na-vitrine";
 import { parseCategoryUnits, unidadeDaLoja, unidadeDaPeca } from "@/lib/catalogo/unidade";
+import { precosDoTamanhoNaVitrine } from "@/lib/catalogo/preco-na-vitrine";
+import { precoDoTamanho } from "@/lib/preco-por-tamanho";
 import { PublicCatalog, type CatalogProduct } from "../../public-catalog";
 
 export const dynamic = "force-dynamic";
@@ -128,9 +130,22 @@ export default async function PromoCatalogPage({
       color: i.color,
       enquadramento: lerEnquadramento(i.enquadramento),
     })),
-    variants: p.variants.map((v) => ({
+    variants: p.variants.map((v) => {
+      // o preço próprio do tamanho (RN-118), com o desconto da campanha — a
+      // mesma conta do catálogo normal; o riscado segue a régua DESTA
+      // vitrine, que risca o varejo cheio
+      const doTamanho = precosDoTamanhoNaVitrine(p, v, {
+        modo: company.catalogPriceMode,
+        comDesconto: (n) => off(n, pc.discount),
+        temDesconto: true,
+      });
+      if (doTamanho.preco !== undefined) {
+        doTamanho.precoCheio = precoDoTamanho(p.retailPrice, v.retailPrice);
+      }
+      return {
       color: v.color,
       size: v.size,
+      ...doTamanho,
       // QUANTAS há (RN-067): a quantidade da vitrine para neste teto — salvo
       // a peça sob encomenda (RN-076), que recebe o teto da linha
       disponivel: disponivelNaVitrine(
@@ -141,7 +156,8 @@ export default async function PromoCatalogPage({
           jueriId: p.jueriId,
         })
       ),
-    })),
+      };
+    }),
   }));
 
   return (

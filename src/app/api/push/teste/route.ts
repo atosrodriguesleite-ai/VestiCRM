@@ -3,7 +3,7 @@ import { requireUser, AuthError } from "@/lib/auth";
 import { pushConfigured, sendToUser } from "@/lib/push";
 
 /**
- * NOTIFICAÇÃO DE TESTE (RN-118): manda um aviso para os aparelhos de QUEM
+ * NOTIFICAÇÃO DE TESTE (RN-120): manda um aviso para os aparelhos de QUEM
  * PEDIU e devolve o que o serviço de push respondeu. É a prova que faltava:
  * "ativadas neste aparelho" não dizia se o aviso de fato chega.
  */

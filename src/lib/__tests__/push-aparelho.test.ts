@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Guarda RN-118
+// Guarda RN-120
 /**
  * O AVISO DE VENDA QUE NÃO CHEGA NÃO FICA MUDO (relato do dono, 17/12/2026:
  * "fiz vendas e não caiu notificação"). Três promessas: o envio CONTA o que

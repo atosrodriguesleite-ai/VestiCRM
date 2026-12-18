@@ -125,15 +125,16 @@ describe("o preço por PEÇA manda mais que a categoria", () => {
       { categoria: "Regatas", pago: 35, quantidade: 1, productId: "p1", nome: "Regata", cor: "Preto" },
       { categoria: null, pago: 5, productId: null, nome: "Brinde", cor: null },
     ]);
-    // a primeira linha manda no preço pago (como a rota), as peças somam
+    // o MAIOR preço pago do card manda (como a rota — RN-118: dois tamanhos
+    // da mesma cor a preços diferentes não vendem o mais caro abaixo da margem)
     expect(cards).toEqual([
-      { chave: "p1|Preto", nome: "Regata", cor: "Preto", categoria: "Regatas", pago: 32, pecas: 3 },
+      { chave: "p1|Preto", nome: "Regata", cor: "Preto", categoria: "Regatas", pago: 35, pecas: 3 },
       { chave: "Brinde|", nome: "Brinde", cor: null, categoria: "Outras", pago: 5, pecas: 1 },
     ]);
     expect(pecasDoPedido({ "p1|Preto": 49.9, "p9|X": 10, "Brinde|": 0 }, cards)).toEqual({ "p1|Preto": 49.9 });
     // o aviso da categoria olha só quem sai pela regra: a peça com preço próprio fica de fora
     expect(pagosDosCards(cards, { "p1|Preto": 49.9 })).toEqual([5]);
-    expect(pagosDosCards(cards)).toEqual([32, 32, 32, 5]);
+    expect(pagosDosCards(cards)).toEqual([35, 35, 35, 5]);
     expect(textoDoDinheiro(12.345)).toBe("12,35");
     expect(textoDoDinheiro(99.9)).toBe("99,90");
     expect(textoDaMargem(120)).toBe("120");

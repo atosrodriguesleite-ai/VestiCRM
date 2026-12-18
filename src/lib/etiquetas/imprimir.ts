@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { precoDoTamanho } from "@/lib/preco-por-tamanho";
 import { db } from "../db";
 import { nomeParaDocumentos } from "../dados-envio";
 import { formatPhone } from "../format";
@@ -59,6 +60,9 @@ export async function dadosParaImprimir(
         size: true,
         sku: true,
         barcode: true,
+        // RN-118: o preço próprio do tamanho (nulo = segue o modelo)
+        retailPrice: true,
+        wholesalePrice: true,
         product: {
           select: { name: true, sku: true, category: true, composition: true, wholesalePrice: true, retailPrice: true },
         },
@@ -114,8 +118,10 @@ export async function dadosParaImprimir(
           codigo: v.barcode!,
           categoria: v.product.category,
           composicao: composicaoEfetiva(v.product.composition, porCategoria, v.product.category),
-          precoAtacado: v.product.wholesalePrice,
-          precoVarejo: v.product.retailPrice,
+          // RN-118: a etiqueta mostra o preço do TAMANHO (o Plus que custa
+          // mais não sai com o preço do modelo colado na embalagem)
+          precoAtacado: precoDoTamanho(v.product.wholesalePrice, v.wholesalePrice),
+          precoVarejo: precoDoTamanho(v.product.retailPrice, v.retailPrice),
           remetente,
         } satisfies DadosEtiqueta,
       };

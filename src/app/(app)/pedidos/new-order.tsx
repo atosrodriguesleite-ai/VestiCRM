@@ -22,10 +22,11 @@ import { Portal } from "@/components/portal";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, ChevronRight, Package, Pencil, Plus, Search, ShoppingBag, Trash2, UserPlus, X } from "lucide-react";
 import { brl, formatPhone, numeroBR } from "@/lib/format";
-import { precoSugeridoNoPedido, paymentMethodLabel, computeOrderTotals } from "@/lib/orders";
+import { faixaDoSugerido, precoSugeridoDoTamanho, paymentMethodLabel, computeOrderTotals } from "@/lib/orders";
 import { CaixaFreteGratis, LinhaFreteGratis, CAMPO_DO_FRETE_MARCADO } from "@/components/pedido/frete-gratis";
 import {
   agruparPorProduto,
+  modelosPorLinha,
   aplicarGradeNoPedido,
   aplicarPrecoNoProduto,
   pecasAcimaDoEstoque,
@@ -38,7 +39,20 @@ import { useTravarFundo } from "@/components/travar-fundo";
 import { useConfirmarExtras } from "@/components/pedido/confirmar-extras";
 
 type CustomerHit = { id: string; name: string; phone: string; city: string | null; state: string | null };
-type ApiVariant = { id: string; color: string; size: string; stock: number; sobEncomenda?: boolean };
+type ApiVariant = {
+  id: string;
+  color: string;
+  size: string;
+  stock: number;
+  sobEncomenda?: boolean;
+  /** RN-118: preço próprio do tamanho (nulo = segue o modelo) */
+  retailPrice?: number | null;
+  wholesalePrice?: number | null;
+};
+
+/** RN-118: o preço sugerido da célula — o do TAMANHO, quando ele tem preço próprio. */
+const precoDaPeca = (produto: ApiProduct, variantId?: string) =>
+  precoSugeridoDoTamanho(produto, variantId ? produto.variants.find((v) => v.id === variantId) : null);
 type ApiProduct = ProdutoDaGrade & {
   category?: string;
   wholesalePrice: number;
@@ -88,6 +102,13 @@ export function NewOrderButton() {
   const [notes, setNotes] = useState("");
   /** preço por MODELO enquanto a pessoa digita (vírgula, campo vazio) */
   const [precoTexto, setPrecoTexto] = useState<Record<string, string>>({});
+  // RN-118: o preço digitado por LINHA (só aparece quando os tamanhos divergem)
+  const [precoLinhaTexto, setPrecoLinhaTexto] = useState<Record<string, string>>({});
+  // o modelo que já mostrou preço por linha CONTINUA por linha enquanto
+  // estiver no pedido: decidir só pelo "os preços divergem agora" fazia os
+  // campos sumirem no meio da digitação, quando o número passava por um
+  // valor igual ao do outro tamanho (achado da revisão)
+  const [porLinha, setPorLinha] = useState<ReadonlySet<string>>(new Set());
 
   const buscaPecasRef = useRef<HTMLInputElement>(null);
   // RN-075: o que passa do estoque vira EXTRA, confirmado numa janela antes de gravar
@@ -171,12 +192,27 @@ export function NewOrderButton() {
       for (const id of sobrando) delete novo[id];
       return novo;
     });
+    // o preço digitado morre junto com a linha que sai (RN-062)
+    setPrecoLinhaTexto((prev) => {
+      const vivas = new Set(lines.map((l) => l.variantId));
+      const sobrando = Object.keys(prev).filter((id) => !vivas.has(id));
+      if (sobrando.length === 0) return prev;
+      const novo = { ...prev };
+      for (const id of sobrando) delete novo[id];
+      return novo;
+    });
   }, [lines]);
+
+  // a grade memoriza pela identidade da função: uma por peça aberta
+  const precoDaGradeAberta = useMemo(
+    () => (_q: number, id?: string) => (picking ? precoDaPeca(picking, id) : 0),
+    [picking]
+  );
 
   /** A grade fechou: o pedido passa a ser o que ela mostrava daquela peça (RN-062). */
   function aplicarGrade(produto: ApiProduct, quantidades: Map<string, number>) {
     setLines((prev) =>
-      aplicarGradeNoPedido(prev, produto, produto.variants, quantidades, () => precoSugeridoNoPedido(produto))
+      aplicarGradeNoPedido(prev, produto, produto.variants, quantidades, (_q, id) => precoDaPeca(produto, id))
     );
     setUsados((prev) => ({ ...prev, [produto.id]: produto }));
     setPicking(null);
@@ -187,6 +223,12 @@ export function NewOrderButton() {
   const totals = computeOrderTotals(lines, numeroBR(discount), freteGratis ? 0 : numeroBR(shipping), numeroBR(surcharge));
   const pecas = lines.reduce((s, l) => s + l.quantity, 0);
   const grupos = useMemo(() => agruparPorProduto(lines), [lines]);
+  useEffect(() => {
+    setPorLinha((prev) => {
+      const novo = modelosPorLinha(prev, grupos.map((g) => ({ chave: g.productId, diverge: g.precoUnico === null })));
+      return novo.size === prev.size && [...novo].every((k) => prev.has(k)) ? prev : novo;
+    });
+  }, [grupos]);
   const acimaDoEstoque = useMemo(() => pecasAcimaDoEstoque(lines), [lines]);
 
   async function submit() {
@@ -489,14 +531,41 @@ export function NewOrderButton() {
                                 ))}
                               </div>
 
-                              {/* preço por MODELO: no atacado o número é um só para a peça inteira */}
-                              <div className="flex items-center gap-2 mt-2.5">
-                                <span className="text-xs text-gray-500">Preço por peça</span>
-                                {g.precoUnico === null ? (
-                                  <span className="text-xs text-amber-600">preços diferentes nas variações</span>
-                                ) : (
+                              {/* preço por MODELO: no atacado o número é um só para a peça inteira.
+                                  RN-118: com preço por tamanho as linhas divergem — aí cada
+                                  uma tem o campo dela (dizer "preços diferentes" sem deixar
+                                  mexer era um beco) */}
+                              {g.precoUnico === null || porLinha.has(g.productId) ? (
+                                <div className="mt-2.5 space-y-1.5" data-testid="precos-por-linha">
+                                  <p className="text-xs text-gray-500">Preço por peça (cada tamanho tem o seu)</p>
+                                  {g.linhas.map((l) => (
+                                    <label key={l.variantId} className="flex items-center gap-2 text-xs text-gray-600">
+                                      <span className="flex-1 min-w-0 truncate">
+                                        {l.color} {l.size}
+                                      </span>
+                                      <input
+                                        value={precoLinhaTexto[l.variantId] ?? l.unitPrice.toFixed(2).replace(".", ",")}
+                                        onChange={(e) => {
+                                          const t = e.target.value;
+                                          setPrecoLinhaTexto((prev) => ({ ...prev, [l.variantId]: t }));
+                                          setLines((prev) =>
+                                            prev.map((x) =>
+                                              x.variantId === l.variantId ? { ...x, unitPrice: Math.max(0, numeroBR(t)) } : x
+                                            )
+                                          );
+                                        }}
+                                        inputMode="decimal"
+                                        aria-label={`Preço de ${g.name} ${l.color} ${l.size}`}
+                                        className="w-24 rounded-lg border border-gray-200 px-2 py-1.5 text-sm text-right tabular-nums outline-none focus:border-brand-400"
+                                      />
+                                    </label>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2 mt-2.5">
+                                  <span className="text-xs text-gray-500">Preço por peça</span>
                                   <input
-                                    value={texto ?? g.precoUnico.toFixed(2).replace(".", ",")}
+                                    value={texto ?? (g.precoUnico ?? 0).toFixed(2).replace(".", ",")}
                                     onChange={(e) => {
                                       const t = e.target.value;
                                       setPrecoTexto((prev) => ({ ...prev, [g.productId]: t }));
@@ -506,8 +575,8 @@ export function NewOrderButton() {
                                     aria-label={`Preço de ${g.name}`}
                                     className="w-24 rounded-lg border border-gray-200 px-2 py-1.5 text-sm text-right tabular-nums outline-none focus:border-brand-400"
                                   />
-                                )}
-                              </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -674,7 +743,7 @@ export function NewOrderButton() {
                 <GradeDePecas
                   produto={picking}
                   quantidadesIniciais={quantidadesNoPedido(lines, picking.id)}
-                  precoUnitario={() => precoSugeridoNoPedido(picking)}
+                  precoUnitario={precoDaGradeAberta}
                   jaNoPedido={pecasNoPedido(lines, picking.id) > 0}
                   permiteExtra
                   onCancelar={() => setPicking(null)}
@@ -740,6 +809,7 @@ function CartaoDaPeca({
 }) {
   const cores = [...new Set(produto.variants.map((v) => (v.color ?? "").trim()).filter(Boolean))];
   const estoque = produto.variants.reduce((s, v) => s + Math.max(0, v.stock), 0);
+  const faixa = faixaDoSugerido(produto);
   return (
     <button
       onClick={onClick}
@@ -769,7 +839,8 @@ function CartaoDaPeca({
         </span>
       </span>
       <span className="text-right shrink-0">
-        <span className="block text-sm font-semibold text-brand-700 tabular-nums">{brl(precoSugeridoNoPedido(produto))}</span>
+        {faixa.varia && <span className="block text-[10px] text-gray-400">a partir de</span>}
+        <span className="block text-sm font-semibold text-brand-700 tabular-nums">{brl(faixa.min)}</span>
         <span className="block text-[10px] text-gray-400">atacado</span>
       </span>
     </button>

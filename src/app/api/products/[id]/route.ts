@@ -11,6 +11,7 @@ import { decidirAjuste, decidirVarejoParaNuvemshop, donoDoEstoque, donoDoPreco, 
 import { conferirRemocaoDeVariacoes } from "@/lib/estoque/remover-variacoes";
 import { espelharPrecoSemQuebrar } from "@/lib/nuvemshop";
 import { marcarPrecoPendente } from "@/lib/nuvemshop-preco-pendente";
+import { decidirPrecoProprio, mudouPrecoProprio, precoDoTamanho, precoHerdadoDoTamanho } from "@/lib/preco-por-tamanho";
 
 const patchSchema = z.object({
   name: z.string().min(1).optional(),
@@ -68,6 +69,11 @@ const patchSchema = z.object({
         // trocar a COR da variação já existente (reflete na hora no
         // catálogo público, sem precisar apagar e recriar a grade)
         color: z.string().min(1).max(40).optional(),
+        // RN-118: preço PRÓPRIO do tamanho. Ausente = "não mexi" (a tela só
+        // manda o que a pessoa digitou); null = volta a seguir o preço da
+        // peça; zero não é preço (o tamanho sairia de graça)
+        retailPrice: z.number().positive().max(1_000_000).nullable().optional(),
+        wholesalePrice: z.number().positive().max(1_000_000).nullable().optional(),
       })
     )
     .optional(),
@@ -189,7 +195,63 @@ export async function PATCH(
     if (decisaoVarejo === "recusa-zero") {
       return NextResponse.json({ error: FRASE_VAREJO_ZERO_NUVEMSHOP }, { status: 400 });
     }
-    const varejoVaiParaNuvemshop = decisaoVarejo === "manda";
+    let varejoVaiParaNuvemshop = decisaoVarejo === "manda";
+
+    /**
+     * RN-118 · PREÇO PRÓPRIO POR TAMANHO digitado na ficha. Conferido ANTES
+     * de qualquer gravação, como o estoque:
+     *  • peça do Jueri: os dois preços são de lá (RN-056) — recusa;
+     *  • igual ao preço da peça (o que vai valer depois deste salvamento) não
+     *    é preço próprio: grava nulo;
+     *  • varejo de tamanho ligado à Nuvemshop vai para lá pela fila de sempre
+     *    (RN-057), cada variação com o preço DELA.
+     */
+    const modeloDepois = {
+      retailPrice: data.retailPrice ?? product.retailPrice,
+      wholesalePrice: data.wholesalePrice ?? product.wholesalePrice,
+    };
+    const precosDeTamanho: {
+      id: string;
+      rotulo: string;
+      data: { retailPrice?: number | null; wholesalePrice?: number | null };
+      antes: { retailPrice: number | null; wholesalePrice: number | null };
+    }[] = [];
+    for (const vs of variantStocks ?? []) {
+      if (vs.retailPrice === undefined && vs.wholesalePrice === undefined) continue;
+      const variant = product.variants.find((v) => v.id === vs.id);
+      if (!variant || removeVariantIds?.includes(variant.id)) continue;
+      const muda: { retailPrice?: number | null; wholesalePrice?: number | null } = {};
+      for (const campo of ["retailPrice", "wholesalePrice"] as const) {
+        if (vs[campo] === undefined) continue;
+        const novo = decidirPrecoProprio(vs[campo], modeloDepois[campo]);
+        if (mudouPrecoProprio(variant[campo], novo)) muda[campo] = novo;
+      }
+      if (muda.retailPrice === undefined && muda.wholesalePrice === undefined) continue;
+      if (product.jueriId) {
+        return NextResponse.json(
+          { error: "Os preços desta peça são do Jueri: mude lá e sincronize. Aqui eles são só leitura." },
+          { status: 400 }
+        );
+      }
+      if (muda.retailPrice !== undefined && variant.nuvemshopId) {
+        // o tamanho que volta ao preço da peça manda o preço DA PEÇA para lá
+        // — e a peça zerada não vai para a loja online (RN-057)
+        if (!(precoDoTamanho(modeloDepois.retailPrice, muda.retailPrice) > 0)) {
+          return NextResponse.json({ error: FRASE_VAREJO_ZERO_NUVEMSHOP }, { status: 400 });
+        }
+        varejoVaiParaNuvemshop = true;
+      }
+      precosDeTamanho.push({
+        id: variant.id,
+        rotulo: rotuloDaPeca({ ...variant, product }),
+        data: muda,
+        antes: { retailPrice: variant.retailPrice, wholesalePrice: variant.wholesalePrice },
+      });
+    }
+    // ordem estável por id, a mesma do estoque logo abaixo: a reserva de
+    // pedido trava variações sem passar pela trava do produto, e gravar em
+    // ordens opostas é deadlock (achado da revisão)
+    precosDeTamanho.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
     // trocar o código do modelo: não pode bater com o de outro produto da loja
     if (data.sku !== undefined && data.sku !== product.sku) {
@@ -275,6 +337,12 @@ export async function PATCH(
      */
     const { salvo: updated, aviso: avisoDaRemocao } = await db.$transaction(
       async (tx) => {
+        // RN-118: a ficha entra na fila do PRODUTO antes de tocar nas
+        // variações — a mesma ordem do reajuste em lote e da conciliação de
+        // preço da sincronização (produto, depois variações). Em ordens
+        // diferentes, uma segurava a variação esperando o produto e a outra o
+        // contrário, e o banco derrubava uma das duas
+        await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${product.id} FOR UPDATE`;
         // RN-050: a conferência de quem segura a variação vem ANTES de
         // qualquer escrita — a recusa não joga fora fotos já gravadas
         let aviso: string | null = null;
@@ -385,8 +453,35 @@ export async function PATCH(
           }
         }
 
+        // RN-118: preço próprio por tamanho, sob a trava do produto (acima),
+        // com registro de quem mudou e o que havia
+        if (precosDeTamanho.length) {
+          for (const p of precosDeTamanho) {
+            await tx.productVariant.update({ where: { id: p.id }, data: p.data });
+          }
+          await tx.commEvent.create({
+            data: {
+              companyId: user.companyId,
+              direction: "OUT",
+              type: "produtos.preco-de-tamanho",
+              status: "OK",
+              payload: JSON.stringify({
+                por: { id: user.id, nome: user.name },
+                produto: { id: product.id, nome: product.name },
+                tamanhos: precosDeTamanho.map((p) => ({ id: p.id, peca: p.rotulo, antes: p.antes, depois: p.data })),
+              }),
+            },
+          });
+        }
+
         // novas combinações da grade
         if (addVariants?.length) {
+          // RN-118: a variação nova herda o preço próprio do TAMANHO dela
+          // (lido depois das mudanças deste mesmo salvamento)
+          const irmas = await tx.productVariant.findMany({
+            where: { productId: product.id },
+            select: { size: true, retailPrice: true, wholesalePrice: true },
+          });
           for (const v of addVariants) {
             const created = await tx.productVariant.upsert({
               where: {
@@ -402,6 +497,7 @@ export async function PATCH(
                 color: v.color.trim(),
                 size: v.size.trim(),
                 stock: v.stock,
+                ...precoHerdadoDoTamanho(irmas, v.size),
               },
             });
             if (v.stock > 0) {

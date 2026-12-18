@@ -204,17 +204,26 @@ export type PecaDoPedido = {
 
 const quantidadeDe = (p: PecaDoPedido) => Math.max(1, Math.round(p.quantidade ?? 1));
 
-/** um card do catálogo (produto × cor), como a rota o monta: a PRIMEIRA linha dá o preço pago, as demais somam peças */
+/**
+ * um card do catálogo (produto × cor), como a rota o monta: as linhas somam
+ * peças e o preço pago do card é o MAIOR entre elas. Era o da primeira linha
+ * — com preço por tamanho (RN-118), o "Único" de R$ 79,90 e o "Plus" de
+ * R$ 89,90 da mesma cor são um card só, e a margem calculada sobre o mais
+ * barato venderia o Plus abaixo dela (e o aviso de prejuízo não o via). Com
+ * todos os tamanhos pagos ao mesmo preço, nada muda.
+ */
 export type CardDoPedido = { chave: string; nome: string; cor: string | null; categoria: string; pago: number; pecas: number };
 
-/** os cards do pedido na ordem das linhas (a mesma dedup da rota: a primeira linha de cada produto × cor manda no preço) */
+/** os cards do pedido na ordem das linhas (a mesma dedup da rota: o maior preço pago de cada produto × cor) */
 export function cardsDoPedido(pecas: PecaDoPedido[]): CardDoPedido[] {
   const mapa = new Map<string, CardDoPedido>();
   for (const p of pecas) {
     const chave = chaveDoCard(p.productId ?? null, p.nome ?? "", p.cor ?? null);
     const atual = mapa.get(chave);
-    if (atual) atual.pecas += quantidadeDe(p);
-    else mapa.set(chave, { chave, nome: p.nome ?? "", cor: p.cor ?? null, categoria: nomeDaCategoria(p.categoria), pago: p.pago, pecas: quantidadeDe(p) });
+    if (atual) {
+      atual.pecas += quantidadeDe(p);
+      atual.pago = Math.max(atual.pago, p.pago);
+    } else mapa.set(chave, { chave, nome: p.nome ?? "", cor: p.cor ?? null, categoria: nomeDaCategoria(p.categoria), pago: p.pago, pecas: quantidadeDe(p) });
   }
   return [...mapa.values()];
 }

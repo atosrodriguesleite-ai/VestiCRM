@@ -61,6 +61,7 @@ import {
   textoDosTamanhos,
   xDaColuna,
 } from "@/lib/catalogo/pdf-layout";
+import { precoDoCard } from "@/lib/preco-por-tamanho";
 import type { PecaDoAcervo } from "@/lib/catalogo/acervo";
 import type { CardDaVitrine, SecaoDaVitrine } from "@/lib/catalogo/secoes";
 
@@ -968,11 +969,20 @@ function desenharCard(
    * comprida — a RN-068 aceita 20 letras — passava da borda e escrevia por
    * cima do card vizinho (achado da revisão).
    */
-  const cheio = card.product.originalRetailPrice;
-  const riscado = cheio && cheio > card.product.precoCatalogo ? brl(cheio) : "";
-  const preco = brl(card.product.precoCatalogo);
+  // tamanhos com preços diferentes (RN-118): o papel anuncia como a tela —
+  // o menor entre os disponíveis, dito como "a partir de"
+  const anuncio = precoDoCard(
+    card.product.precoCatalogo,
+    card.sizes,
+    card.product.originalRetailPrice
+  );
+  const cheio = anuncio.cheio;
+  const riscado = cheio && cheio > anuncio.preco ? brl(cheio) : "";
+  const preco = brl(anuncio.preco);
+  const prefixo = anuncio.varia ? "a partir de" : "";
   const unidade = `/ ${card.product.unidade.singular}`;
   const medir = (e: number) =>
+    (prefixo ? fonte.widthOfTextAtSize(textoPdf(prefixo), 6.2 * e) + 3 : 0) +
     (riscado ? fonte.widthOfTextAtSize(textoPdf(riscado), 6.5 * e) + 4 : 0) +
     negrito.widthOfTextAtSize(textoPdf(preco), 9.5 * e) +
     3 +
@@ -983,6 +993,10 @@ function desenharCard(
   if (medir(1) > util) escala = Math.max(0.7, util / medir(1));
 
   let px = x + pad;
+  if (prefixo) {
+    page.drawText(prefixo, { x: px, y: y + 0.4, size: 6.2 * escala, font: fonte, color: P.muted });
+    px += fonte.widthOfTextAtSize(textoPdf(prefixo), 6.2 * escala) + 3;
+  }
   if (riscado) {
     const w = fonte.widthOfTextAtSize(textoPdf(riscado), 6.5 * escala);
     page.drawText(riscado, { x: px, y: y + 0.8, size: 6.5 * escala, font: fonte, color: P.muted });

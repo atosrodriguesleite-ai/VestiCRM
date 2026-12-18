@@ -348,13 +348,14 @@ describe("pedido colado do WhatsApp: preço IGUAL ao do catálogo", () => {
     // Decisão do dono (05/08/2026): o pedido colado vale o preço do
     // catálogo. Desde que a loja pode escolher varejo OU atacado na vitrine,
     // o invariante é os dois usarem a MESMA régua — catalogPrice().
-    expect(leitor).toContain("catalogPrice(produto, modoPreco)");
+    // desde 17/12/2026 (RN-118) a régua olha o preço DO TAMANHO, nos dois
+    expect(leitor).toContain("catalogPrice(precosDoTamanho(produto, variante), modoPreco)");
     expect(leitor).toContain("catalogPriceMode");
     // desde 17/08/2026 o modo pode vir do LINK (tabela de preço) em vez de
     // só da loja — mas a régua continua sendo a mesma função
     expect(catalogo).toContain("catalogPrice(p, modoDePreco)");
     expect(catalogo).toContain("modoValido(company.catalogPriceMode)");
-    expect(catalogo).toContain("precoVitrine(product)");
+    expect(catalogo).toContain("precoVitrine(precosDoTamanho(product, variant))");
   });
 });
 

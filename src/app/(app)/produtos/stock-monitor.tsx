@@ -135,7 +135,10 @@ export function StockMonitor({
             </span>
           )}
         </button>
-        <label className="flex items-center gap-1.5 text-xs text-gray-500 shrink-0">
+        {/* Quebra de linha e teto na largura do cartão: com `shrink-0` e sem
+            quebra, a frase inteira ficava numa linha só (~670 px) e a página
+            de Produtos rolava para o lado no celular. */}
+        <label className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500 min-w-0 max-w-full">
           Avisar quando restar
           {canManage ? (
             <input

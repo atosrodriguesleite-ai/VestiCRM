@@ -21,6 +21,7 @@ import { vendeSobEncomenda } from "@/lib/sob-encomenda";
 import { categoriasSobEncomenda } from "@/lib/sob-encomenda-data";
 import { ondeNaoEscondePorEstoque } from "@/lib/catalogo/sob-encomenda-na-vitrine";
 import { precoComDesconto } from "@/lib/catalogo/condicoes-da-campanha";
+import { precosDoTamanhoNaVitrine } from "@/lib/catalogo/preco-na-vitrine";
 import { parseCategoryUnits, unidadeDaLoja, unidadeDaPeca, type Unidade } from "@/lib/catalogo/unidade";
 
 /**
@@ -46,7 +47,18 @@ export type PecaDoAcervo = {
   unidade: Unidade;
   /** `enquadramento` = a janela 3:4 que o card e o PDF mostram (RN-107); nulo = corte de sempre */
   images: { id: string; color: string | null; enquadramento: Enquadramento | null }[];
-  variants: { color: string; size: string; disponivel: number }[];
+  /**
+   * `preco`/`precoCheio`/`atacado` (RN-118): o preço PRÓPRIO do tamanho nesta
+   * visita — só vêm quando diferem do preço do modelo
+   */
+  variants: {
+    color: string;
+    size: string;
+    disponivel: number;
+    preco?: number;
+    precoCheio?: number;
+    atacado?: number;
+  }[];
 };
 
 /** o que a leitura precisa saber da loja (o `Company` inteiro serve) */
@@ -117,6 +129,8 @@ export async function acervoDaVitrine(
     variants: ordenarVariantes(p.variants).map((v) => ({
       color: v.color,
       size: v.size,
+      // o preço próprio do tamanho (RN-118), pela mesma conta do modelo
+      ...precosDoTamanhoNaVitrine(p, v, { modo, comDesconto, temDesconto: desconto > 0 }),
       // QUANTAS há (RN-067); a peça sob encomenda (RN-076) recebe o teto da
       // linha em vez de parar no estoque
       disponivel: disponivelNaVitrine(

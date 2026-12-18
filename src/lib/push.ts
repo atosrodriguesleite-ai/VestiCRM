@@ -85,7 +85,7 @@ export async function sendToCompany(companyId: string, payload: Payload): Promis
 }
 
 /**
- * O que aconteceu com um envio (RN-118). Antes só voltava `sent`, e toda
+ * O que aconteceu com um envio (RN-120). Antes só voltava `sent`, e toda
  * falha era engolida: chave recusada, serviço fora do ar e inscrição morta
  * davam o mesmo silêncio de "ninguém inscrito".
  */
@@ -195,7 +195,7 @@ export async function notifySalePaid(
 }
 
 /**
- * O AVISO DE VENDA QUE NÃO CHEGOU DEIXA RASTRO (RN-118): linha na Central de
+ * O AVISO DE VENDA QUE NÃO CHEGOU DEIXA RASTRO (RN-120): linha na Central de
  * Comunicação da loja quando havia aparelho inscrito e algum não recebeu.
  * Loja sem ninguém inscrito não registra nada (é o normal de quem não usa),
  * e o servidor sem as chaves também não (seria uma linha por venda de toda loja).

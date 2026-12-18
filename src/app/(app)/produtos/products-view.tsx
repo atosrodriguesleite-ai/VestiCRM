@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Portal } from "@/components/portal";
 import { useRouter } from "next/navigation";
 import { Split, Check, Crop, History, Images, Loader2, Lock, Package, Palette, Plus, Printer, Search, Sparkles, Star, Trash2, Upload, Wand2, X } from "lucide-react";
@@ -12,7 +12,8 @@ import { mesmoEnquadramento, type Enquadramento } from "@/lib/enquadramento";
 
 /** uma foto na ficha: existente (com id) ou nova (data-URL), com etiqueta de cor e janela (RN-107) */
 type FotoDaFicha = { id?: string; url: string; color?: string | null; enquadramento?: Enquadramento | null };
-import { brl } from "@/lib/format";
+import { brl, numeroBR } from "@/lib/format";
+import { tamanhosDaFicha } from "@/lib/preco-por-tamanho";
 import { Card, EmptyState } from "@/components/ui";
 import { fileToDataUrl } from "@/lib/upload";
 import { ImportCatalog } from "./import-catalog";
@@ -95,6 +96,9 @@ export type ProductItem = {
     dono: DonoExterno | null;
     /** RN-053: baixa ainda não confirmada pela Nuvemshop (⚠️ na linha) */
     envioPendente?: boolean;
+    /** RN-118: o preço próprio deste tamanho (nulo = segue o modelo) — é o que o catálogo cobra */
+    precoProprio?: { varejo: number | null; atacado: number | null };
+    naNuvemshop?: boolean;
   }[];
 };
 
@@ -871,6 +875,31 @@ function ProductDetailModal({
   const [vcores, setVcores] = useState<Record<string, string>>(
     Object.fromEntries(product.variants.map((v) => [v.id, v.color]))
   );
+  // RN-118: preço próprio por TAMANHO (um campo por tamanho, vale para todas
+  // as cores dele). O texto de partida fica guardado: só viaja o que MUDOU
+  const tamanhosDaPeca = useMemo(
+    () =>
+      tamanhosDaFicha(
+        product.variants.map((v) => ({
+          id: v.id,
+          size: v.size,
+          varejo: v.precoProprio?.varejo ?? null,
+          atacado: v.precoProprio?.atacado ?? null,
+        }))
+      ),
+    [product.variants]
+  );
+  const precosDePartida = useMemo(
+    () =>
+      Object.fromEntries(
+        tamanhosDaPeca.map((t) => [
+          t.size,
+          { varejo: t.varejo ? textoDoPreco(t.varejo) : "", atacado: t.atacado ? textoDoPreco(t.atacado) : "" },
+        ])
+      ) as Record<string, { varejo: string; atacado: string }>,
+    [tamanhosDaPeca]
+  );
+  const [precosTam, setPrecosTam] = useState(precosDePartida);
   // histórico de estoque desta peça (carrega sob demanda)
   const [hist, setHist] = useState<StockMov[] | null>(null);
   const [histBusy, setHistBusy] = useState(false);
@@ -948,6 +977,22 @@ function ProductDetailModal({
       setNovaMexida(false);
     }
 
+    // RN-118: o preço por tamanho que a pessoa MUDOU, variação a variação.
+    // Vazio = volta a seguir o preço da peça; zero ou texto torto não salva
+    const precoPorVariacao = new Map<string, { retailPrice?: number | null; wholesalePrice?: number | null }>();
+    for (const t of tamanhosDaPeca) {
+      for (const [lado, campo] of [["varejo", "retailPrice"], ["atacado", "wholesalePrice"]] as const) {
+        const texto = (precosTam[t.size]?.[lado] ?? "").trim();
+        if (texto === (precosDePartida[t.size]?.[lado] ?? "")) continue;
+        const valor = texto === "" ? null : numeroBR(texto);
+        if (valor !== null && !(valor > 0)) {
+          alert(`O preço de ${lado} do tamanho ${t.size} não é um valor válido. Deixe em branco para seguir o preço da peça.`);
+          return;
+        }
+        for (const id of t.ids) precoPorVariacao.set(id, { ...precoPorVariacao.get(id), [campo]: valor });
+      }
+    }
+
     setBusy(true);
     const encomendaEscolhida: boolean | null =
       form.sobEncomenda === "" ? null : form.sobEncomenda === "sim";
@@ -1011,6 +1056,7 @@ function ProductDetailModal({
               visto: digitou ? v!.stock : undefined,
               sku: (vskus[id] ?? "").trim() || null,
               color: vcores[id] || undefined,
+              ...precoPorVariacao.get(id),
             };
           }),
         addVariants: extras,
@@ -1204,7 +1250,11 @@ function ProductDetailModal({
           </div>
         )}
 
-        <div className="grid md:grid-cols-2 gap-5">
+        {/* `grid-cols-1` não é enfeite: sem ele a coluna do celular é "auto" e
+            cresce até o MAIOR pedaço que não quebra linha (a caixa "sob
+            encomenda", a linha de cor × tamanho) — a ficha inteira ficava mais
+            larga que a tela e os campos saíam cortados à direita. */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-3">
             <div>
               <label className={label}>Nome</label>
@@ -1438,6 +1488,14 @@ function ProductDetailModal({
 
             <div>
               <label className={label}>Grade e estoque (cor · tamanho)</label>
+              <PrecosPorTamanho
+                product={product}
+                tamanhos={tamanhosDaPeca}
+                valores={precosTam}
+                onChange={setPrecosTam}
+                varejoDaPeca={form.retailPrice}
+                atacadoDaPeca={form.wholesalePrice}
+              />
               {product.variants.some((v) => v.dono) && (
                 <p className="mb-1.5 text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2 py-1.5">
                   🔒 O estoque das variações com cadeado é da{" "}
@@ -1449,7 +1507,7 @@ function ProductDetailModal({
                 {product.variants
                   .filter((v) => !removedIds.includes(v.id))
                   .map((v) => (
-                    <div key={v.id} className="flex items-center gap-2 px-3 py-1.5">
+                    <div key={v.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5">
                       {semCores ? (
                         // loja sem cores mostra só o tamanho
                         <span className="text-xs font-medium flex-1 min-w-0 truncate">
@@ -1463,7 +1521,7 @@ function ProductDetailModal({
                               setVcores((c) => ({ ...c, [v.id]: e.target.value }))
                             }
                             title="Trocar a cor desta variação — o catálogo atualiza na hora"
-                            className={`flex-1 min-w-0 rounded-lg border px-1.5 py-1 text-xs font-medium outline-none focus:border-brand-400 ${
+                            className={`flex-1 min-w-[4.5rem] rounded-lg border px-1.5 py-1 text-xs font-medium outline-none focus:border-brand-400 ${
                               (vcores[v.id] ?? v.color) !== v.color
                                 ? "border-amber-300 bg-amber-50 text-amber-900"
                                 : "border-transparent bg-transparent hover:border-gray-200"
@@ -1489,8 +1547,32 @@ function ProductDetailModal({
                         }
                         placeholder="SKU"
                         title="SKU da variação — usado pra vincular com a loja online (Nuvemshop)"
-                        className="w-24 rounded-lg border border-gray-200 px-2 py-1 text-[11px] outline-none focus:border-brand-400"
+                        // divide o espaço com a cor (que tem um mínimo): com largura
+                        // fixa, tamanho de nome comprido ("Plus 44/48") deixava a
+                        // cor com uma letra só
+                        className="flex-1 min-w-0 max-w-24 rounded-lg border border-gray-200 px-2 py-1 text-[11px] outline-none focus:border-brand-400"
                       />
+                      {(v.precoProprio?.varejo || v.precoProprio?.atacado) && (
+                        // RN-118: este tamanho tem preço próprio — é o que o
+                        // catálogo cobra por ele, não o preço do modelo
+                        // Vai numa linha SÓ DELE, embaixo: na mesma linha ele
+                        // espremia a cor até sumir e, no celular, esticava a
+                        // ficha para fora da tela.
+                        <span className="order-last basis-full leading-none">
+                        <span
+                          data-testid="preco-proprio"
+                          className="inline-block rounded-full bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-100 px-1.5 py-0.5 text-[10px] font-medium"
+                          title="Preço próprio deste tamanho: é o que o catálogo cobra por ele, no lugar do preço do modelo"
+                        >
+                          {[
+                            v.precoProprio?.varejo ? `varejo ${brl(v.precoProprio.varejo)}` : null,
+                            v.precoProprio?.atacado ? `atacado ${brl(v.precoProprio.atacado)}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                        </span>
+                      )}
                       {etiquetas && v.barcode && (
                         // RN-059: o código que sai na etiqueta (só leitura; nunca muda)
                         <span
@@ -2294,7 +2376,7 @@ function NewProductModal({
           </button>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-4">
             <div>
               <label className={label}>Nome *</label>
@@ -2502,5 +2584,101 @@ function NewProductModal({
         </button>
       </form>
     </div></Portal>
+  );
+}
+
+
+/** "89.9" → "89,90": o preço como a pessoa o digita (o leitor é o `numeroBR`) */
+const textoDoPreco = (v: number) => v.toFixed(2).replace(".", ",");
+
+/**
+ * RN-118 · PREÇO DIFERENTE POR TAMANHO, digitado na ficha.
+ *
+ * A lojista pensa "o Plus custa R$ 89,90", não "o Plus preto custa, o Plus
+ * branco custa": é UM campo por tamanho (varejo e atacado), que vale para
+ * todas as cores dele. Em branco, o tamanho segue o preço da peça — é o caso
+ * de quase toda peça, então a seção nasce fechada e só abre sozinha quando
+ * já existe preço próprio (o catálogo cobra esse número, e escondê-lo era o
+ * achado da revisão da etapa 2).
+ *  - peça do Jueri: os preços são de lá, a seção não aparece;
+ *  - tamanho ligado à Nuvemshop: o VAREJO digitado aqui vai para lá (RN-057).
+ */
+function PrecosPorTamanho({
+  product,
+  tamanhos,
+  valores,
+  onChange,
+  varejoDaPeca,
+  atacadoDaPeca,
+}: {
+  product: ProductItem;
+  tamanhos: ReturnType<typeof tamanhosDaFicha>;
+  valores: Record<string, { varejo: string; atacado: string }>;
+  onChange: (v: Record<string, { varejo: string; atacado: string }>) => void;
+  varejoDaPeca: string;
+  atacadoDaPeca: string;
+}) {
+  const temProprio = tamanhos.some((t) => t.varejo || t.atacado || t.varejoVaria || t.atacadoVaria);
+  const [aberto, setAberto] = useState(temProprio);
+  // os dois preços do Jueri são de lá (RN-056): nada a digitar aqui
+  if (product.precoDono.varejo || product.precoDono.atacado) return null;
+  // com um tamanho só não há "por tamanho" — salvo se já existe preço próprio
+  if (tamanhos.length < 2 && !temProprio) return null;
+  const campo =
+    "w-full rounded-lg border border-gray-200 px-2 py-1 text-xs text-right tabular-nums outline-none focus:border-brand-400";
+  const mudar = (size: string, lado: "varejo" | "atacado", texto: string) =>
+    onChange({ ...valores, [size]: { ...(valores[size] ?? { varejo: "", atacado: "" }), [lado]: texto } });
+  return (
+    <div data-testid="aviso-preco-por-tamanho" className="mb-1.5 rounded-lg border border-violet-100 bg-violet-50/60">
+      <button
+        type="button"
+        onClick={() => setAberto((a) => !a)}
+        aria-expanded={aberto}
+        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-[11px] font-medium text-violet-900"
+      >
+        <span>
+          💲 Preço diferente por tamanho
+          {temProprio && <span className="font-normal"> · em uso (é o que o catálogo e os pedidos cobram)</span>}
+        </span>
+        <span aria-hidden>{aberto ? "−" : "+"}</span>
+      </button>
+      {aberto && (
+        <div className="px-2 pb-2">
+          <p className="text-[11px] text-violet-900/80 mb-1.5">
+            Em branco, o tamanho segue o preço da peça. O que você digitar vale para todas as cores daquele tamanho.
+            {product.precoDono.espelhaVarejo &&
+              ` O varejo do tamanho ligado à ${NOME_DO_DONO[product.precoDono.espelhaVarejo]} vai para lá sozinho.`}
+          </p>
+          <div className="grid grid-cols-[1fr_5.5rem_5.5rem] gap-x-2 gap-y-1 items-center">
+            <span className="text-[10px] text-gray-500">Tamanho</span>
+            <span className="text-[10px] text-gray-500 text-right">Varejo (R$)</span>
+            <span className="text-[10px] text-gray-500 text-right">Atacado (R$)</span>
+            {tamanhos.map((t) => (
+              <Fragment key={t.size}>
+                <span className="text-xs font-medium truncate" title={t.size}>
+                  {t.size}
+                </span>
+                <input
+                  value={valores[t.size]?.varejo ?? ""}
+                  onChange={(e) => mudar(t.size, "varejo", e.target.value)}
+                  inputMode="decimal"
+                  placeholder={t.varejoVaria ? "varia por cor" : varejoDaPeca || "0,00"}
+                  aria-label={`Varejo do tamanho ${t.size}`}
+                  className={campo}
+                />
+                <input
+                  value={valores[t.size]?.atacado ?? ""}
+                  onChange={(e) => mudar(t.size, "atacado", e.target.value)}
+                  inputMode="decimal"
+                  placeholder={t.atacadoVaria ? "varia por cor" : atacadoDaPeca || "0,00"}
+                  aria-label={`Atacado do tamanho ${t.size}`}
+                  className={campo}
+                />
+              </Fragment>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

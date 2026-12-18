@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { logServerError } from "./health";
 import { MAX_TENTATIVAS_ESTOQUE, PECAS_POR_RODADA, proximaTentativa } from "./nuvemshop-estoque-pendente";
+import { mesmoPreco, precosParaEnviar } from "./preco-por-tamanho";
 
 /**
  * RN-057 · O PREÇO DE VAREJO DA PEÇA NUVEMSHOP TAMBÉM SE MUDA AQUI, E VAI
@@ -25,9 +26,9 @@ import { MAX_TENTATIVAS_ESTOQUE, PECAS_POR_RODADA, proximaTentativa } from "./nu
  *  • desistir é explícito: Central de Comunicação + Saúde, uma vez por
  *    rodada, e a linha FICA (a ficha mostra o aviso) até um envio confirmar.
  *
- * UMA FILA POR PRODUTO: o varejo é do modelo (`Product.retailPrice`), e
- * todas as variações vinculadas recebem o mesmo número — o que se manda é
- * sempre o preço de AGORA, relido na hora do envio.
+ * UMA FILA POR PRODUTO: o que se manda é sempre o preço de AGORA, relido na
+ * hora do envio — e cada variação vinculada recebe o preço DELA (RN-118: o
+ * próprio do tamanho, ou o do modelo quando ela não tem um).
  */
 
 /**
@@ -60,14 +61,32 @@ export async function marcarPrecoPendente(
 }
 
 /**
- * Envio CONFIRMADO: o produto sai da fila — mas só se o preço que chegou lá
- * é o que temos AGORA (o reajuste seguinte pode ter mudado o número no meio
- * de um PUT de 15s; sucesso com número velho não é sucesso).
+ * Envio CONFIRMADO: o produto sai da fila — mas só se o preço que chegou lá,
+ * em CADA variação, é o que ela tem AGORA (o reajuste seguinte pode ter
+ * mudado o número no meio de um PUT de 15s; sucesso com número velho não é
+ * sucesso). Sem a lista, sai sem conferir (perdeu o vínculo, produto apagado).
  */
-export async function confirmarEnvioDePreco(productId: string, precoEnviado?: number) {
-  if (precoEnviado !== undefined) {
-    const atual = await db.product.findUnique({ where: { id: productId }, select: { retailPrice: true } });
-    if (!atual || Math.abs(atual.retailPrice - precoEnviado) >= 0.005) return;
+export async function confirmarEnvioDePreco(productId: string, enviados?: { variantId: string; preco: number }[]) {
+  if (enviados !== undefined) {
+    const atual = await db.product.findUnique({
+      where: { id: productId },
+      select: {
+        retailPrice: true,
+        nuvemshopId: true,
+        variants: { select: { id: true, retailPrice: true, nuvemshopId: true, nuvemshopProductId: true } },
+      },
+    });
+    if (!atual) return;
+    const foi = new Map(enviados.map((e) => [e.variantId, e.preco]));
+    // a MESMA lista do envio (`precosParaEnviar`): a vinculada sem produto de
+    // lá conhecido não se manda, e contá-la aqui prendia o produto na fila
+    // para sempre (achado da revisão)
+    for (const e of precosParaEnviar(atual)) {
+      const mandado = foi.get(e.variantId);
+      // variação que não foi nesta leva (ligada no meio) ou cujo preço
+      // mudou: a fila continua, e a repesca manda o de agora
+      if (mandado === undefined || !mesmoPreco(mandado, e.preco)) return;
+    }
   }
   await db.nuvemshopPrecoPendente.deleteMany({ where: { productId } });
 }

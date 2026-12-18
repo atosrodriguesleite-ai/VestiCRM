@@ -30,7 +30,15 @@ export type PecaParaSecao = {
   id: string;
   category: string;
   /** `disponivel` = QUANTAS há daquela cor × tamanho hoje (RN-067) */
-  variants: { color: string; size: string; disponivel: number }[];
+  /** `preco`/`precoCheio`/`atacado`: o preço próprio do tamanho (RN-118), quando difere do modelo */
+  variants: {
+    color: string;
+    size: string;
+    disponivel: number;
+    preco?: number;
+    precoCheio?: number;
+    atacado?: number;
+  }[];
 };
 
 export type TamanhoDoCard = {
@@ -38,6 +46,10 @@ export type TamanhoDoCard = {
   /** derivado de `disponivel` num lugar só — dois campos para o mesmo fato desencontram */
   available: boolean;
   disponivel: number;
+  /** o preço próprio deste tamanho nesta visita (RN-118); ausente = o do modelo */
+  preco?: number;
+  precoCheio?: number;
+  atacado?: number;
 };
 
 export type CardDaVitrine<P extends PecaParaSecao> = {
@@ -143,7 +155,15 @@ export function cardsDaPeca<P extends PecaParaSecao>(
   for (const color of new Set(peca.variants.map((v) => v.color))) {
     const sizes = peca.variants
       .filter((v) => v.color === color)
-      .map((v) => ({ size: v.size, available: v.disponivel > 0, disponivel: v.disponivel }))
+      .map((v) => ({
+        size: v.size,
+        available: v.disponivel > 0,
+        disponivel: v.disponivel,
+        // só viaja o que existe: o tamanho sem preço próprio fica como sempre foi
+        ...(v.preco !== undefined ? { preco: v.preco } : {}),
+        ...(v.precoCheio !== undefined ? { precoCheio: v.precoCheio } : {}),
+        ...(v.atacado !== undefined ? { atacado: v.atacado } : {}),
+      }))
       // tamanhos sempre do menor para o maior (PP, P, M, G, GG / 36, 38, 40)
       .sort((a, b) => compareSizes(a.size, b.size));
     if (hideSoldOut && sizes.every((s) => !s.available)) continue;

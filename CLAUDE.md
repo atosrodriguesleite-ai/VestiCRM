@@ -465,7 +465,7 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   tinha deixado o peça a peça de fora de propósito, e ele reafirmou): cada
   linha de categoria tem **"Ajustar peça a peça"**, que abre os CARDS do
   catálogo daquela categoria (produto × cor, a MESMA dedup da rota do PDF —
-  `cardsDoPedido`/`chaveDoCard`: a primeira linha manda no preço pago, as
+  `cardsDoPedido`/`chaveDoCard`: o MAIOR preço pago das linhas do card manda (RN-118; era o da primeira linha), as
   demais somam peças) com o preço unitário digitável; a peça com preço
   próprio **manda mais que a categoria e que a margem geral**
   (`precoDeRevenda(pago, categoria, opcoes, chave)`: nunca arredondado,
@@ -490,8 +490,10 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   vermelho); a porta recorta as chaves ao que é card deste pedido antes
   de lembrar; o teto de peças avisa na tela; e o lembrado é derivado
   uma vez (`lembradasPorPeca`). **Limites ditos**: o card é produto × cor — dois
-  tamanhos da mesma cor com preços pagos diferentes saem pelo preço da
-  primeira linha, como o PDF sempre fez; e a categoria é o nome do cadastro,
+  tamanhos da mesma cor com preços pagos diferentes são um card só, e ele
+  usa o MAIOR preço pago (desde 17/12/2026, RN-118 — antes era o da primeira
+  linha, e a margem sobre o mais barato venderia o mais caro abaixo dela); e
+  a categoria é o nome do cadastro,
   então renomear a categoria na loja deixa a regra antiga órfã na ficha
   (ela só some quando um pedido com a categoria nova for gerado). Guardado
   em `revenda-por-categoria.test.ts` (a regra e a rota com banco de mentira)
@@ -2045,7 +2047,7 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   pelas três portas: tela do pedido, Pix do gateway e loja online. O aparelho
   precisa estar inscrito (Configurações → notificações de venda; iPhone só
   com o app na tela inicial) e as chaves VAPID precisam existir na Vercel.
-  **RN-118 · O AVISO DE VENDA QUE NÃO CHEGA NÃO FICA MUDO: O APARELHO
+  **RN-120 · O AVISO DE VENDA QUE NÃO CHEGA NÃO FICA MUDO: O APARELHO
   REGRAVA A INSCRIÇÃO, A FALHA DEIXA RASTRO E EXISTE UM TESTE**
   (`lib/push-aparelho.ts` + `lib/push.ts`, rota `/api/push/teste`,
   `components/registrar-sw.tsx`, cartão `configuracoes/sale-notifications.tsx`,
@@ -4113,8 +4115,8 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   peças, ou seja, mudar 25 preços na mão na loja online. Trancar era a
   resposta errada; a certa é MANDAR o número daqui para lá. O desenho é o da
   RN-053 (estoque), que já provou funcionar: a pendência
-  (`NuvemshopPrecoPendente`, **uma por PRODUTO** — o varejo é do modelo, e
-  todas as variações vinculadas recebem o mesmo número) nasce **na MESMA
+  (`NuvemshopPrecoPendente`, **uma por PRODUTO** — cada variação vinculada
+  recebe o preço DELA: o próprio do tamanho, ou o do modelo, RN-118) nasce **na MESMA
   transação que grava o preço** (ficha da peça e reajuste em lote — preço
   novo aqui sem ninguém para mandá-lo é o reajuste que a sync desfaz na hora
   seguinte) e some só quando a Nuvemshop **CONFIRMA** o preço que temos
@@ -4150,6 +4152,188 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   Nuvemshop segue só daqui, como sempre. A régua vive em `donoDoPreco`
   (`espelhaVarejo`), uma para a ficha e para o lote — e a ficha DIZ "vai
   para a Nuvemshop" ao lado do campo.
+  **RN-118 · PREÇO PRÓPRIO POR TAMANHO: O MODELO TEM O PREÇO DA PEÇA, O
+  TAMANHO PODE TER O DELE — E A NUVEMSHOP ENTRA E SAI VARIAÇÃO A VARIAÇÃO**
+  (`lib/preco-por-tamanho.ts` pura, `conciliarPrecosDaRodada` e
+  `enviarPrecoDoProduto` em `lib/nuvemshop.ts`, `ProductVariant.retailPrice` /
+  `wholesalePrice`, 16/12/2026): pedido do dono com os prints da Entre Linhas
+  — o "Top Kesia" custa R$ 79,90 no "Único 36/42" e R$ 89,90 no "Plus 44/48"
+  na loja online, e uma cliente pediu o mesmo no catálogo. O preço morava só
+  no MODELO, e lendo o código apareceram dois defeitos calados: (a) a
+  sincronização gravava no modelo o preço de CADA variação, uma por cima da
+  outra — valia o da última lida, o número trocava a cada rodada e o catálogo
+  cobrava um preço só pelos dois tamanhos; (b) mexer no varejo aqui mandava o
+  MESMO número para todas as variações de lá (RN-057) e achatava o preço que a
+  lojista tinha montado. **São três etapas combinadas com o dono, as três feitas**: a 1
+  é a proteção (abaixo), a 2 é o catálogo público mostrar e cobrar por
+  tamanho, a 3 são as telas internas (ficha, Novo pedido, Central, Editar
+  itens, troca, etiqueta).
+  A régua: (1) **a variação pode ter varejo e atacado PRÓPRIOS; nulo = segue
+  o modelo** (o caso de quase toda peça), e **zero não é preço próprio** —
+  toda leitura passa por `precoDoTamanho`, que só aceita número maior que
+  zero (o tamanho nunca sai de graça por um campo torto); (2) **na
+  sincronização o varejo de lá entra variação a variação**
+  (`conciliarPrecosDeLa`): o modelo fica com o preço da MAIORIA das variações
+  vinculadas; **no empate fica o preço que o modelo JÁ TEM** (grade de dois
+  tamanhos é sempre empate, e virar o modelo para o outro lado desfaria o
+  número que a lojista digitou na ficha — achado da revisão) e, se ele não é
+  de nenhum tamanho, o menor — em nenhum caso a ordem em que a Nuvemshop
+  devolve decide; a vinculada que custa diferente ganha preço próprio, a
+  que custa igual fica sem (a loja igualou lá, o preço próprio some), e a
+  variação SEM vínculo não é tocada; a variação que não veio na rodada (um
+  produto daqui pode juntar vários de lá) vale pelo que está guardado, e
+  quando o modelo muda ela GUARDA o preço que tinha — mas o **vínculo órfão
+  NÃO vota** (a variação carimbada no produto de lá da rodada que não veio
+  nela foi apagada lá e espera a conferência soltar: o preço velho dela
+  seguraria o modelo; achado da revisão); (3) **rodada sem
+  novidade não vai ao banco** (o atalho é a foto da rodada — a sync cabe em
+  25 s por etapa, RN-014) e, com novidade, o produto é **relido e travado**
+  (`FOR UPDATE`, a mesma fila do reajuste em lote) e o **preço a caminho é
+  conferido sob a trava** (RN-057: com o varejo daqui ainda não confirmado
+  lá, o de lá é o velho e não entra); **a ordem das travas é UMA — produto,
+  depois variações — na conciliação, no reajuste e na FICHA** (que passou a
+  entrar na fila do produto antes de tocar nas variações; em ordens
+  diferentes o banco derrubava uma das duas), a conciliação espera no máximo
+  2 s pela trava e **nunca derruba a sincronização** (falhou, fica para a
+  próxima rodada e vai à Saúde sem alarme — o estoque já foi gravado, e no
+  aviso de venda paga um erro ali viraria 500; achados da revisão); (4) **o envio manda a cada variação o
+  preço DELA** (`precosParaEnviar`), a confirmação confere variação por
+  variação (o tamanho que mudou no meio, ou a vinculada que ficou de fora da
+  leva, seguram a fila) **pela MESMA lista do envio** (a vinculada sem
+  produto de lá conhecido não se manda, e contá-la só na confirmação prendia
+  o produto na fila para sempre — achado da revisão) e **um tamanho zerado segura o produto inteiro**
+  (metade no preço novo e metade no velho é pior que esperar); (5) **o
+  reajuste em lote** (RN-056): o percentual reajusta o modelo E cada tamanho
+  com preço próprio (a diferença acompanha; a prévia mostra tamanho a
+  tamanho e o registro guarda o antes/depois), e o **valor fixo deixa a peça
+  de fora naquele campo, dizendo** — "todas a R$ 89,90" igualaria os
+  tamanhos sem ninguém ter pedido; (6) o produto que só existe lá nasce com
+  o modelo na maioria e o preço próprio no tamanho certo, e a **cor separada
+  em produto próprio** (RN-050) leva o preço DELA para o modelo novo (com o
+  varejo da peça de origem e preço próprio em todos os tamanhos, o modelo
+  ficava com um preço que nenhuma variação tem e a sincronização nunca
+  corrigia — achado da revisão). O atacado próprio
+  é gravado pela ficha (etapa 3, adiante).
+  **ETAPA 2 — O CATÁLOGO PÚBLICO MOSTRA E COBRA POR TAMANHO** (17/12/2026,
+  `precosDoTamanho`/`precoDoCard`/`precoNoCard`/`valorDaLinha` na lib pura,
+  `lib/catalogo/preco-na-vitrine.ts`, os dois produtores da vitrine, a porta
+  `api/catalog/order` e o "Colar pedido"): (a) **quem decide é o servidor,
+  pela MESMA conta nos dois lados** — `catalogPrice` (varejo ou atacado da
+  visita, RN-018) olhando os preços DO TAMANHO, depois o desconto que estiver
+  valendo (link de campanha, RN-040, ou catálogo de campanha); a porta do
+  pedido refaz a conta por variação ao receber (RN-009) e grava o
+  `unitPrice` de cada linha — número mandado pelo navegador é ignorado, e
+  preço próprio zerado cai no do modelo; (b) **a vitrine só recebe o preço
+  do tamanho quando ele DIFERE do modelo** (`preco`, `precoCheio` para o
+  riscado, `atacado`): a loja que não usa preço por tamanho não ganha um
+  byte nem muda de tela; (c) **o card (produto × cor) anuncia "a partir de"
+  o MENOR preço entre os tamanhos DISPONÍVEIS** — com só o Plus em estoque
+  ele diz o preço do Plus, nunca um que não dá para comprar; tamanhos de
+  preço igual seguem com o número seco, como sempre; (d) **cada linha de
+  tamanho mostra o preço dela** (na folha da peça e no "ajustar tamanhos" da
+  sacola), só quando variam; a sacola, o total, o mínimo por valor, a
+  mensagem do WhatsApp e os eventos de rastreio somam cada tamanho pelo
+  preço dele (em centavos inteiros); a linha do atacado diz "desde R$ X"
+  quando o atacado varia; (e) o **"Colar pedido do WhatsApp"** (RN-012) e o
+  **catálogo em PDF** (RN-094, "a partir de" no card) seguem a mesma conta —
+  o colado cobraria o preço do modelo num pedido que a vitrine mostrou por
+  tamanho. Provado pela rota de verdade contra o Postgres local
+  (`scripts/e2e-catalogo-preco-por-tamanho.ts`, 33 conferências: varejo,
+  link de campanha de 10%, catálogo de campanha de 20%, link de atacado,
+  número inventado no corpo, preço próprio zerado, e a peça comum chegando
+  igual a antes) e no navegador em tamanho de celular. **Dois achados da
+  revisão entraram junto**: (f) **o total da mensagem que não bate com o
+  gravado vira AVISO no pedido** — a mensagem do WhatsApp é montada pela
+  tela da cliente, o pedido pelo preço do servidor; a página aberta antes de
+  um preço mudar, ou o pedido da fila do aparelho (RN-010), chegava com dois
+  totais e nada dizia. O pedido ENTRA sempre (recusar o perderia) e a
+  observação e o histórico dizem os dois valores e mandam confirmar antes de
+  cobrar (vale para qualquer mudança de preço entre a tela e o envio, não só
+  a de tamanho; a campanha que mudou segue com o aviso dela, RN-040);
+  (g) **a ficha da peça MOSTRA o preço próprio** — sem isso o catálogo
+  cobraria um número que nenhuma tela interna mostra: cada tamanho com
+  preço próprio leva o selo "varejo R$ X · atacado R$ Y" na linha da grade
+  (o botão "Voltar ao preço da peça" desta etapa deu lugar aos campos da
+  etapa 3).
+  **ETAPA 3 — AS TELAS INTERNAS E A FICHA** (17/12/2026,
+  `precoSugeridoDoTamanho`/`faixaDoSugerido` em `lib/orders.ts`,
+  `precoDaCelulaNova`/`chaveDaFaixa`/`modelosPorLinha` em
+  `lib/pedido-grade.ts`, `decidirPrecoProprio`/`precoHerdadoDoTamanho`/
+  `tamanhosDaFicha` na lib pura, `api/products/[id]`): (h) **a ficha DIGITA
+  o preço por tamanho** — a seção "💲 Preço diferente por tamanho" tem UM
+  campo de varejo e um de atacado por TAMANHO, que vale para todas as cores
+  dele (a lojista pensa "o Plus custa R$ 89,90", não cor a cor); em branco
+  o tamanho segue o preço da peça; nasce fechada e abre sozinha quando já
+  há preço próprio. **Só viaja o que a pessoa MUDOU** (a régua da RN-057);
+  o servidor confere antes de gravar: **igual ao preço da peça não é preço
+  próprio** (grava nulo — comparado com o preço que a peça terá DEPOIS do
+  mesmo salvamento), **zero e negativo são recusados** (400), **peça do
+  Jueri é recusada** (os dois preços são de lá, RN-056), o **varejo do
+  tamanho ligado à Nuvemshop entra na fila de envio** (RN-057, cada
+  variação com o preço dela; o tamanho que volta ao preço da peça manda o
+  da peça) e o atacado é só daqui. Grava sob a trava do produto, **em ordem
+  de id** (a reserva de pedido trava variações sem passar pelo produto, e
+  ordens opostas são deadlock — achado da revisão), com registro na Central
+  de Comunicação (`produtos.preco-de-tamanho`: quem, antes e depois). **A
+  cor NOVA herda o preço do tamanho dela** quando todas as irmãs do tamanho
+  concordam (o Plus rosa nasce a R$ 89,90 — nascer no preço da peça seria
+  vender o Plus mais barato numa cor só). (i) **Novo pedido, Central e
+  Editar itens sugerem o preço do TAMANHO**: a grade recebe o preço por
+  célula (`PrecoDaCelula(quantidade, variação)`), cada COLUNA diz quanto
+  custa quando os tamanhos divergem, o cabeçalho diz a faixa, o total soma
+  cada tamanho pelo preço dele, e o cartão da busca diz "a partir de"; na
+  Central a escada do atacado (`unitPriceFor`) usa os dois preços do
+  tamanho. Na conferência do Novo pedido, **modelo com preços diferentes
+  tem um campo de preço por LINHA** (antes só dizia "preços diferentes",
+  sem deixar mexer), e o modo por linha **fica** enquanto o modelo estiver
+  no pedido — decidir só pelo "divergem agora" fazia o campo sumir no meio
+  da digitação quando o número passava por um valor igual ao do outro
+  tamanho (achado da revisão; vale também no Editar itens). (j) **A troca
+  (RN-073) e o tamanho acrescentado num pedido valem por FAIXA de preço**
+  (`precoDaCelulaNova`): a faixa é o preço sugerido do tamanho; a célula
+  nova segue o que as linhas DA MESMA FAIXA já cobram no pedido (o
+  combinado com a cliente — pagou R$ 32 pela P, a M entra a R$ 32) e, sem
+  linha da mesma faixa, o sugerido do tamanho — trocar o Único pelo Plus
+  sugere R$ 89,90, não os R$ 79,90 do Único. Na troca, cada faixa do modelo
+  é um grupo com o campo de preço dela. Modelo sem preço por tamanho tem
+  uma faixa só, e a conta é a de antes. (k) **A etiqueta de embalagem**
+  (RN-059) mostra o preço do tamanho, e o **catálogo de revenda** (RN-109)
+  usa o MAIOR preço pago entre as linhas do card (dois tamanhos da mesma
+  cor: a margem sobre o mais barato venderia o mais caro abaixo dela).
+  Provado pela rota de verdade da ficha contra o Postgres local
+  (`scripts/e2e-ficha-preco-por-tamanho.ts`, 34 conferências: o Plus em
+  todas as cores, a busca entregando o preço às telas de pedido, igual ao
+  da peça, zero, negativo, a peça mudando no mesmo salvamento, a cor nova,
+  a fila da Nuvemshop, o Jueri, a loja vizinha e o campo esvaziado) e em
+  jsdom (`grade-por-tamanho.test.tsx`, `novo-pedido-preco-por-linha.test.tsx`);
+  salvar pela tela foi conferido no navegador em tamanho de computador.
+  **Limites ditos**: o preço por tamanho só se digita na ficha de peça que
+  JÁ EXISTE (o "Novo produto" cria a peça, e o preço por tamanho entra ao
+  abrir a ficha); com um tamanho só a seção não aparece; o tamanho cujas
+  cores têm preços próprios diferentes entre si (vindo da Nuvemshop, uma
+  variação por cor) aparece como "varia por cor" e só pode ser sobrescrito
+  com um número, não esvaziado; o cartão de fotos do montador da Central
+  ainda mostra o preço do modelo (a grade e o carrinho mostram o do
+  tamanho); na troca, quem pagou o Único com desconto combinado e leva o
+  Plus vê o Plus pelo preço de tabela (editável); o Inventário e o painel
+  do Estoque seguem somando valor pelo preço do modelo; a linha "💼 Atacado"
+  da folha do catálogo mostra o atacado em toda visita, como sempre mostrou
+  (agora também o do tamanho); o PDF do catálogo diz "a partir de" mas não
+  lista o preço de cada tamanho; a sacola guardada no aparelho antes da
+  entrega é recalculada pela vitrine de hoje; **soltar o vínculo com a
+  Nuvemshop (conferência, desfazer importação, religar) NÃO apaga o preço
+  próprio** — a peça continua custando o que custava, e a ficha o mostra e
+  deixa mudar; o preço promocional da Nuvemshop (`promotional_price`) segue
+  não sendo lido, como antes; a variação sem vínculo de uma peça Nuvemshop
+  acompanha o modelo quando ele muda lá, como sempre foi; e nada foi
+  testado contra a Nuvemshop de verdade nem num celular real. A etapa 1 foi
+  provada contra o Postgres local com a sincronização, o envio e o reajuste
+  de verdade e uma Nuvemshop de mentira (`scripts/e2e-preco-por-tamanho.ts`,
+  20 conferências: as duas ordens da API, o modelo que não troca de lado, a
+  rodada seguinte sem NENHUMA linha regravada, o Plus não achatado no envio,
+  o preço a caminho que a sync respeita, +10% subindo os dois, o valor fixo
+  de fora, a loja que iguala lá, o vínculo órfão, o produto novo e a cor
+  separada) e tudo é guardado em `preco-por-tamanho.test.ts`.
   **Jueri** (sync 2x/dia via cron `jueri-sync`, 03:00 e 12:00 de Brasília).
   **RN-077 · A SINCRONIZAÇÃO AUTOMÁTICA DA JUERI ACOMPANHA A JUERI — FOTOS
   INCLUSIVE — E DEIXA RASTRO** (`lib/jueri-sync.ts`, 09/10/2026): relato do

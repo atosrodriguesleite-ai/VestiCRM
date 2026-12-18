@@ -243,6 +243,11 @@ export function ReajustePreco({ categories }: { categories: string[] }) {
                                           )}
                                         </div>
                                       )}
+                                      {(l.tamanhos ?? []).map((t) => (
+                                        <div key={`${t.variantId}-${t.campo}`} className="text-slate-600">
+                                          {t.rotulo} ({t.campo}) {brl(t.de)} → <b>{brl(t.para)}</b>
+                                        </div>
+                                      ))}
                                       {l.avisos.map((a) => (
                                         <div key={a} className="text-amber-700">
                                           {a}
@@ -301,6 +306,8 @@ function AvisosDoResumo({ resumo }: { resumo: ResumoDoReajuste }) {
   const avisos: string[] = [];
   if (resumo.presos.jueri) avisos.push(`${resumo.presos.jueri} preço(s) são do Jueri e ficam de fora`);
   if (resumo.semPreco) avisos.push(`${resumo.semPreco} preço(s) estão zerados e ficam de fora`);
+  if (resumo.porTamanho)
+    avisos.push(`${resumo.porTamanho} preço(s) são de peça com preço por tamanho e ficam de fora no valor fixo`);
   if (avisos.length === 0 && !resumo.espelhados) return null;
   return (
     <ul className="mt-1 space-y-0.5 text-xs">

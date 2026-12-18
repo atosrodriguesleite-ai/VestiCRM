@@ -30,7 +30,18 @@ export type VariacaoDaGrade = {
   stock: number;
   /** RN-076: vende sob encomenda — a quantidade não para no estoque (resolvido no servidor) */
   sobEncomenda?: boolean;
+  /** RN-118: preço PRÓPRIO deste tamanho (nulo/ausente = segue o modelo) */
+  retailPrice?: number | null;
+  wholesalePrice?: number | null;
 };
+
+/**
+ * Quem diz o preço de uma célula (RN-041/RN-118): recebe a quantidade DELA e
+ * a variação — com preço próprio por tamanho, duas células do mesmo modelo
+ * podem custar diferente. Sem a variação (o "a partir de" de uma grade
+ * vazia), vale o preço do modelo.
+ */
+export type PrecoDaCelula = (quantidadeDaCelula: number, variantId?: string) => number;
 
 export type LinhaDoPedido = {
   productId: string;
@@ -134,16 +145,20 @@ export type ResumoDaGrade = { pecas: number; valor: number; variacoes: number };
  */
 export function precoDoCabecalho(
   quantidades: ReadonlyMap<string, number>,
-  precoUnitario: (quantidadeDaCelula: number) => number
+  precoUnitario: PrecoDaCelula,
+  /** RN-118: as variações da peça — vazia, a grade anuncia a FAIXA dos tamanhos */
+  variantIds: readonly string[] = []
 ): { min: number; max: number } {
   const precos: number[] = [];
-  for (const [, qtd] of quantidades) {
+  for (const [id, qtd] of quantidades) {
     const q = Math.max(0, Math.floor(qtd));
-    if (q > 0) precos.push(precoUnitario(q));
+    if (q > 0) precos.push(precoUnitario(q, id));
   }
   if (precos.length === 0) {
-    const base = precoUnitario(1);
-    return { min: base, max: base };
+    // nada preenchido: o preço de UMA peça de cada tamanho (com preço por
+    // tamanho, dizer só o do modelo esconderia o Plus mais caro)
+    const bases = variantIds.length ? variantIds.map((id) => precoUnitario(1, id)) : [precoUnitario(1)];
+    return { min: Math.min(...bases), max: Math.max(...bases) };
   }
   return { min: Math.min(...precos), max: Math.max(...precos) };
 }
@@ -156,17 +171,17 @@ export function precoDoCabecalho(
  */
 export function resumoDaGrade(
   quantidades: ReadonlyMap<string, number>,
-  precoUnitario: (quantidadeDaCelula: number) => number
+  precoUnitario: PrecoDaCelula
 ): ResumoDaGrade {
   let pecas = 0;
   let valor = 0;
   let variacoes = 0;
-  for (const [, qtd] of quantidades) {
+  for (const [id, qtd] of quantidades) {
     const q = Math.max(0, Math.floor(qtd));
     if (q <= 0) continue;
     pecas += q;
     variacoes += 1;
-    valor += q * precoUnitario(q);
+    valor += q * precoUnitario(q, id);
   }
   return { pecas, valor, variacoes };
 }
@@ -203,7 +218,7 @@ export function aplicarGradeNoPedido(
   produto: { id: string; name: string },
   variantes: readonly VariacaoDaGrade[],
   quantidades: ReadonlyMap<string, number>,
-  precoSugerido: (quantidadeDaCelula: number) => number,
+  precoSugerido: PrecoDaCelula,
   precoDasExistentes: PrecoDasLinhasExistentes = "preservar"
 ): LinhaDoPedido[] {
   const porId = new Map(variantes.map((v) => [v.id, v]));
@@ -222,7 +237,7 @@ export function aplicarGradeNoPedido(
     resultado.push({
       ...linha,
       quantity: q,
-      unitPrice: precoDasExistentes === "recalcular" ? precoSugerido(q) : linha.unitPrice,
+      unitPrice: precoDasExistentes === "recalcular" ? precoSugerido(q, linha.variantId) : linha.unitPrice,
       // o estoque acompanha a leitura mais nova (a grade acabou de vir do servidor)
       stock: v ? v.stock : linha.stock,
       sobEncomenda: v ? v.sobEncomenda : linha.sobEncomenda,
@@ -243,7 +258,7 @@ export function aplicarGradeNoPedido(
       color: rotuloCor(v.color),
       size: rotuloTamanho(v.size),
       quantity: q,
-      unitPrice: precoSugerido(q),
+      unitPrice: precoSugerido(q, v.id),
       stock: v.stock,
       sobEncomenda: v.sobEncomenda,
     });
@@ -413,4 +428,57 @@ export function precoUnicoDoModelo(
     linhas.filter((l) => l.productId === productId && l.variantId).map((l) => l.unitPrice)
   );
   return precos.size === 1 ? [...precos][0] : null;
+}
+
+/**
+ * RN-118 · O PREÇO DA CÉLULA NOVA quando o modelo tem PREÇO POR TAMANHO.
+ *
+ * `precoUnicoDoModelo` (acima) dava à célula nova o preço que o modelo já tem
+ * no pedido — certo enquanto o modelo tinha um preço só. Com o "Único" a
+ * R$ 79,90 e o "Plus" a R$ 89,90, acrescentar (ou trocar por) o Plus num
+ * pedido que só tinha o Único sugeria R$ 79,90, e os R$ 10 só eram cobrados
+ * se alguém lembrasse de corrigir à mão (achado da revisão da etapa 2).
+ *
+ * A régua: os tamanhos de um modelo se dividem em FAIXAS de preço — a faixa é
+ * o preço SUGERIDO do tamanho (`sugeridoDe`). A célula nova segue o que as
+ * linhas DA MESMA FAIXA já cobram no pedido (é o combinado com a cliente:
+ * pagou R$ 32 pela P, a M entra a R$ 32); sem linha da mesma faixa, ou com
+ * elas divergindo, vale o sugerido do tamanho. Modelo sem preço por tamanho
+ * tem uma faixa só — e a conta é exatamente a de antes.
+ */
+export function precoDaCelulaNova(
+  linhas: readonly { productId: string; variantId: string; unitPrice: number }[],
+  productId: string,
+  variantId: string,
+  sugeridoDe: (variantId: string) => number
+): number {
+  const sugerido = sugeridoDe(variantId);
+  const faixa = Math.round(sugerido * 100);
+  const precos = new Set(
+    linhas
+      .filter((l) => l.productId === productId && l.variantId && Math.round(sugeridoDe(l.variantId) * 100) === faixa)
+      .map((l) => l.unitPrice)
+  );
+  return precos.size === 1 ? [...precos][0] : sugerido;
+}
+
+/** A chave da FAIXA de preço de um tamanho dentro do modelo (RN-118). */
+export const chaveDaFaixa = (productId: string, sugerido: number) => `${productId}:${Math.round(sugerido * 100)}`;
+
+/**
+ * Quais modelos mostram o preço POR LINHA na conferência (RN-118).
+ *
+ * O campo por linha aparece quando os preços do modelo divergem — e FICA
+ * enquanto o modelo estiver no pedido. Decidir só pelo "divergem agora" fazia
+ * os campos sumirem no meio da digitação (o Plus de R$ 60 passando por "50",
+ * igual ao Único, a caminho de "500"): o foco caía e o campo único do modelo
+ * passava a mudar os dois tamanhos juntos. Modelo que sai do pedido sai daqui.
+ */
+export function modelosPorLinha(
+  antes: ReadonlySet<string>,
+  grupos: readonly { chave: string; diverge: boolean }[]
+): Set<string> {
+  const novo = new Set<string>();
+  for (const g of grupos) if (g.diverge || antes.has(g.chave)) novo.add(g.chave);
+  return novo;
 }

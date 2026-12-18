@@ -26,7 +26,7 @@ type State =
 export function SaleNotifications() {
   const [state, setState] = useState<State>("loading");
   const [error, setError] = useState("");
-  // RN-118: o resultado do "Enviar notificação de teste"
+  // RN-120: o resultado do "Enviar notificação de teste"
   const [teste, setTeste] = useState<{ ok: boolean; texto: string } | null>(null);
   const [testando, setTestando] = useState(false);
 
@@ -82,7 +82,7 @@ export function SaleNotifications() {
         setState("off");
         return;
       }
-      // RN-118: "ativadas" só vale se o SERVIDOR também tem este aparelho.
+      // RN-120: "ativadas" só vale se o SERVIDOR também tem este aparelho.
       // Antes a tela olhava só o aparelho, e dizia "ativadas" com a
       // inscrição já apagada no servidor — nenhum aviso chegava.
       const situacao = await manterInscricaoEmDia({ forcar: true });

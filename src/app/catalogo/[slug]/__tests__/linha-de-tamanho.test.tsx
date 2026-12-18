@@ -71,3 +71,15 @@ describe("RN-067 · a quantidade PARA no estoque disponível", () => {
     expect(quantidade()).toBe("0");
   });
 });
+
+describe("RN-118 · o preço do tamanho aparece na linha quando os tamanhos custam diferente", () => {
+  it("com preço: a linha mostra o valor; sem preço: nada muda", () => {
+    const { unmount } = render(
+      <LinhaDeTamanho size="Plus" disponivel={3} qty={0} cores={cores} onChange={() => {}} preco="R$ 89,90" />
+    );
+    expect(screen.getByTestId("preco-do-tamanho").textContent).toBe("R$ 89,90");
+    unmount();
+    render(<LinhaDeTamanho size="P" disponivel={3} qty={0} cores={cores} onChange={() => {}} />);
+    expect(screen.queryByTestId("preco-do-tamanho")).toBeNull();
+  });
+});

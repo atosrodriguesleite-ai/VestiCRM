@@ -25,7 +25,7 @@ export function RegistrarServiceWorker() {
       .catch(() => {
         // sem registro, sem página de reserva — e nada mais muda
       })
-      // RN-118: o aparelho que já tem as notificações ligadas regrava a
+      // RN-120: o aparelho que já tem as notificações ligadas regrava a
       // inscrição no servidor (com freio) — a que o servidor apagou volta sozinha
       .then(() => manterInscricaoEmDia())
       .catch(() => {});

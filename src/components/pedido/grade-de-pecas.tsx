@@ -36,6 +36,7 @@ import {
   repetirNaLinha as repetirNaLinhaDaGrade,
   resumoDaGrade,
   tetoDaVariacao,
+  type PrecoDaCelula,
   type VariacaoDaGrade,
 } from "@/lib/pedido-grade";
 
@@ -62,7 +63,7 @@ export function GradeDePecas({
   produto: ProdutoDaGrade;
   /** o que já está no pedido: a grade ABRE preenchida e substitui (RN-062) */
   quantidadesIniciais: ReadonlyMap<string, number>;
-  precoUnitario: (quantidadeDaCelula: number) => number;
+  precoUnitario: PrecoDaCelula;
   jaNoPedido: boolean;
   /** RN-075: a quantidade pode passar do estoque (o resto vira EXTRA, confirmado ao salvar) */
   permiteExtra?: boolean;
@@ -118,7 +119,25 @@ export function GradeDePecas({
 
   // o preço é POR CÉLULA onde ele depende da quantidade: o cabeçalho diz o
   // que as células cobram (ou a faixa), nunca o preço do total somado
-  const vitrine = useMemo(() => precoDoCabecalho(quantidades, precoUnitario), [quantidades, precoUnitario]);
+  const idsDaPeca = useMemo(() => produto.variants.map((v) => v.id), [produto.variants]);
+  const vitrine = useMemo(
+    () => precoDoCabecalho(quantidades, precoUnitario, idsDaPeca),
+    [quantidades, precoUnitario, idsDaPeca]
+  );
+
+  // RN-118: com preço por tamanho, cada COLUNA diz quanto custa — sem isso a
+  // pessoa preenche o Plus achando que é o preço do cabeçalho
+  const precoDaColuna = (tamanho: string): number | null => {
+    const precos = grade.cores
+      .map((c) => grade.celulas.get(chaveDaCelula(c, tamanho)))
+      .filter((v): v is VariacaoDaGrade => !!v)
+      .map((v) => precoUnitario(Math.max(1, quantidades.get(v.id) ?? 0), v.id));
+    return precos.length ? Math.max(...precos) : null;
+  };
+  const precoVariaPorTamanho = useMemo(() => {
+    const bases = new Set(idsDaPeca.map((id) => Math.round(precoUnitario(1, id) * 100)));
+    return bases.size > 1;
+  }, [idsDaPeca, precoUnitario]);
 
   return (
     <div className="absolute inset-0 z-20 flex items-end md:items-center justify-center">
@@ -182,6 +201,11 @@ export function GradeDePecas({
                       {grade.tamanhos.map((t) => (
                         <th key={t} className="text-[11px] font-semibold text-gray-500 px-1 pb-0.5 min-w-[5.75rem]">
                           {t}
+                          {precoVariaPorTamanho && precoDaColuna(t) !== null && (
+                            <span data-testid="preco-da-coluna" className="block text-[10px] font-medium text-brand-700 tabular-nums">
+                              {brl(precoDaColuna(t)!)}
+                            </span>
+                          )}
                         </th>
                       ))}
                       <th className="text-[11px] font-semibold text-gray-400 px-1 pb-0.5">Total</th>
