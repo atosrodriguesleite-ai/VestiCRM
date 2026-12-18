@@ -405,7 +405,17 @@ function MediaContent({
   }
   // RN-119: figurinha é figurinha — pequena, inteira, sem o zoom de foto
   if (ehFigurinha(m) && m.mediaUrl) {
-    return <img src={m.mediaUrl} alt="Figurinha" className="size-32 object-contain mb-1" />;
+    // sem o menu do iPhone por cima: o toque longo é do NOSSO menu (print do
+    // dono, 18/12/2026: a prévia do aparelho cobria "Salvar figurinha")
+    return (
+      <img
+        src={m.mediaUrl}
+        alt="Figurinha"
+        draggable={false}
+        className="size-32 object-contain mb-1 select-none"
+        style={{ WebkitTouchCallout: "none" }}
+      />
+    );
   }
   if (m.mediaType === "IMAGE" && m.mediaUrl) {
     return (
@@ -5462,7 +5472,7 @@ export function Inbox({
           onClick={(e) => e.stopPropagation()}
         >
           <p className="px-3 pt-2 pb-1 text-[11px] text-gray-400 line-clamp-2">
-            “{actionMsg.body}”
+            {ehFigurinha(actionMsg) ? "Figurinha" : `“${actionMsg.body}”`}
           </p>
           {/* REAGIR COM EMOJI — primeira coisa da folha, como no aplicativo:
               é o gesto mais usado e o mais rápido. O emoji já escolhido fica
@@ -5520,7 +5530,7 @@ export function Inbox({
           )}
           {/* Copiar: vale para a mensagem da CLIENTE também — é dela que se
               copia pedido, chave Pix e endereço */}
-          {textoDaMensagem(actionMsg) && (
+          {textoDaMensagem(actionMsg) && !ehFigurinha(actionMsg) && (
             <button
               // a marcação é lida aqui, no pressionar: o mousedown do próprio
               // botão desfaz a seleção antes do clique, e no computador a
@@ -5544,7 +5554,7 @@ export function Inbox({
               marcar texto não tem vez. Este botão tira os dois do caminho
               naquela bolha. No computador não aparece: lá é só arrastar o
               mouse, e um item a mais no menu seria ruído. */}
-          {!noComputador && textoDaMensagem(actionMsg) && (
+          {!noComputador && textoDaMensagem(actionMsg) && !ehFigurinha(actionMsg) && (
             <button
               onClick={() => {
                 setSelecionando(actionMsg);
@@ -5598,7 +5608,7 @@ export function Inbox({
                 }}
                 className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-60"
               >
-                <Smile className="size-4 text-gray-400" /> Salvar figurinha
+                <Smile className="size-4 text-gray-400" /> Salvar nas figurinhas da loja
               </button>
             )}
           {actionMsg.mediaUrl &&
@@ -5611,7 +5621,9 @@ export function Inbox({
               className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-gray-700 hover:bg-gray-50"
             >
               <Download className="size-4 text-gray-400" />
-              {actionMsg.mediaType === "IMAGE"
+              {ehFigurinha(actionMsg)
+                ? "Baixar no aparelho"
+                : actionMsg.mediaType === "IMAGE"
                 ? "Salvar foto"
                 : actionMsg.mediaType === "VIDEO"
                   ? "Salvar vídeo"

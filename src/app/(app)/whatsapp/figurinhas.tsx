@@ -203,7 +203,7 @@ export function PainelDeFigurinhas({
         {lista !== null && lista.length === 0 && (
           <p className="px-1 pt-2 text-xs text-gray-400">
             Nenhuma figurinha salva ainda. Toque no + para criar uma, ou segure numa
-            figurinha da conversa e escolha “Salvar figurinha”.
+            figurinha da conversa e escolha “Salvar nas figurinhas da loja”.
           </p>
         )}
       </div>
