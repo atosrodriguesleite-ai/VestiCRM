@@ -54,8 +54,11 @@ export function horaDeConferir(carimbo: string | null, agora: number): boolean {
 
 /**
  * Confere e regrava a inscrição deste aparelho. Só age em quem JÁ deu a
- * permissão (nunca pede permissão sozinho): inscrição que sumiu do aparelho
- * ou foi feita com outra chave é refeita; a que existe é regravada no servidor.
+ * permissão (nunca pede permissão sozinho) E já tem inscrição no aparelho:
+ * sem inscrição, a pessoa pode ter tocado em "Desativar", e reinscrever
+ * sozinho desfaria a escolha dela (achado da revisão). A feita com outra
+ * chave é refeita; a que existe é regravada no servidor, que NÃO troca o
+ * dono dela (`manter`): quem troca de dono é o toque em "Ativar".
  */
 export async function manterInscricaoEmDia(opcoes: { forcar?: boolean } = {}): Promise<SituacaoDoAparelho> {
   try {
@@ -83,17 +86,28 @@ export async function manterInscricaoEmDia(opcoes: { forcar?: boolean } = {}): P
       await sub.unsubscribe().catch(() => {});
       sub = null;
     }
+    else if (!sub) return "desligado";
     if (!sub) {
-      await navigator.serviceWorker.ready;
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave as BufferSource });
+      // chave antiga: refaz. Recusou (o iPhone exige toque)? O aparelho ficou
+      // SEM inscrição, e a tela tem que mostrar "Ativar", não "ativadas".
+      try {
+        await navigator.serviceWorker.ready;
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave as BufferSource });
+      } catch {
+        return "desligado";
+      }
     }
     const json = sub.toJSON();
     const res = await fetch("/api/push/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+      body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys, manter: true }),
     });
     if (!res.ok) return "falhou";
+    // a inscrição deste aparelho é de OUTRA pessoa (aparelho dividido, ou o
+    // Super Admin acessando como loja): fica como está, e aqui é "desligado"
+    const dito = (await res.json().catch(() => ({}))) as { mantida?: boolean };
+    if (dito.mantida === false) return "desligado";
     try {
       localStorage.setItem(CHAVE_DA_CONFERENCIA, String(Date.now()));
     } catch {

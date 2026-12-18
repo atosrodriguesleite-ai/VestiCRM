@@ -2074,6 +2074,15 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   linha na Central de Comunicação da loja** (`push.venda-nao-entregue`, com
   o número do pedido e as contagens, sem dado da cliente); loja sem ninguém
   inscrito e servidor sem chave não registram (seria uma linha por venda).
+  **Quatro achados da revisão** (18/12/2026): a regravação automática
+  **nunca troca o dono da inscrição nem grava em sessão de impersonação**
+  (`manter` na porta: o Super Admin acessando como loja passava a receber as
+  vendas dela e perdia os alarmes da plataforma; o mesmo no aparelho
+  dividido) — quem troca de dono é o toque em "Ativar"; **sem inscrição no
+  aparelho nada é refeito sozinho** (a pessoa pode ter tocado em
+  "Desativar", e reinscrever desfaria a escolha dela); e a inscrição de
+  chave antiga que o aparelho se recusa a refazer volta como "desligado" —
+  o cartão mostra "Ativar", nunca "ativadas".
   **Limites ditos**: "enviado" quer dizer que o serviço de push (Apple,
   Google) ACEITOU — o celular ainda pode calar por modo Foco, notificação do
   app desligada nos ajustes ou economia de bateria, e isso o sistema não
@@ -2550,7 +2559,13 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   salva duas vezes fica UMA (impressão digital do conteúdo, única por loja)
   e há **tetos** porque elas moram no banco (dívida nº 1): 600 KB por
   figurinha e 120 por loja. A imagem da grade sai por
-  `/api/figurinhas/<id>/img` (privada, imutável, `nosniff`). **Limites
+  `/api/figurinhas/<id>/img` (privada, imutável, `nosniff`). **Achados da revisão**: o envio vai com
+  `notConvertSticker` (sem ele o servidor reconverte e a animada chega
+  parada); o WebP que a pessoa SOBE só entra como está se já tem 512 × 512
+  (o que veio de mensagem entra sempre); o "Reenviar" da bolha que nem
+  chegou ao servidor manda o link da figurinha, e a porta o troca pelo id;
+  e a imagem subida tem teto de 3 MB (em base64 ela cresce um terço, e a
+  porta recebe 4,5 MB). **Limites
   ditos**: cada figurinha ENVIADA guarda a própria cópia na mensagem (apagar
   da coleção não quebra o histórico, mas pesa no banco); não há pastas nem
   busca; a figurinha criada de uma imagem é sempre parada (GIF vira o

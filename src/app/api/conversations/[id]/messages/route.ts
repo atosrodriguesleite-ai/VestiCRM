@@ -58,6 +58,11 @@ export async function POST(
       );
     }
 
+    // O "Reenviar" de uma bolha que nem chegou ao servidor manda o LINK da
+    // figurinha no lugar do id (achado da revisão): o link vira id aqui.
+    const doLink = /^\/api\/figurinhas\/([A-Za-z0-9_-]{1,60})\/img$/.exec(parsed.data.mediaUrl ?? "");
+    if (!parsed.data.figurinhaId && doLink) parsed.data.figurinhaId = doLink[1];
+
     if (parsed.data.figurinhaId) {
       const fig = await db.figurinha.findFirst({
         where: { id: parsed.data.figurinhaId, companyId: user.companyId },

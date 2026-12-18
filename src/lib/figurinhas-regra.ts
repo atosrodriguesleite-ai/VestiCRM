@@ -12,8 +12,11 @@ export const MARCADOR_DA_FIGURINHA = "[figurinha]";
 export const TETO_DE_FIGURINHAS = 120;
 /** teto de peso de UMA figurinha: o do WhatsApp para a animada (500 KB), com folga */
 export const TETO_DE_BYTES = 600 * 1024;
-/** a foto que a pessoa sobe para virar figurinha (antes de o servidor converter) */
-export const TETO_DO_ENVIO = 3_500_000;
+/**
+ * a foto que a pessoa sobe para virar figurinha (antes de o servidor
+ * converter). Viaja em base64 (+33%) e a porta recebe no máximo 4,5 MB.
+ */
+export const TETO_DO_ENVIO = 3_000_000;
 
 export function ehFigurinha(m: { mediaType?: string | null; body?: string | null }): boolean {
   return m.mediaType === "IMAGE" && (m.body ?? "").trim() === MARCADOR_DA_FIGURINHA;

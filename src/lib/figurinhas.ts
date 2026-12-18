@@ -30,26 +30,33 @@ function bytesDaDataUrl(v: string): Buffer | null {
  * 512 × 512 com fundo transparente, inteira (sem cortar).
  */
 export async function prepararFigurinha(
-  buf: Buffer
+  buf: Buffer,
+  opcoes: { deMensagem?: boolean } = {}
 ): Promise<{ ok: true; webp: Buffer; animada: boolean } | { ok: false; motivo: RecusaDaFigurinha }> {
   if (ehWebp(buf)) {
-    if (buf.length > TETO_DE_BYTES) return { ok: false, motivo: "pesada" };
     try {
       const meta = await sharp(buf).metadata();
       if (meta.format !== "webp" || !meta.width) return { ok: false, motivo: "nao-e-imagem" };
+      // a que veio do WhatsApp já é figurinha; a que a pessoa SOBE só passa
+      // como está se já tem a medida de figurinha (achado da revisão: a logo
+      // em WebP 2000 × 800 era guardada retangular)
+      if (opcoes.deMensagem || (meta.width === 512 && (meta.pageHeight ?? meta.height) === 512)) {
+        if (buf.length > TETO_DE_BYTES) return { ok: false, motivo: "pesada" };
+        return { ok: true, webp: buf, animada: webpAnimado(buf) };
+      }
     } catch {
       return { ok: false, motivo: "nao-e-imagem" };
     }
-    return { ok: true, webp: buf, animada: webpAnimado(buf) };
   }
   try {
-    const webp = await sharp(buf)
+    const animada = webpAnimado(buf);
+    const webp = await sharp(buf, { animated: animada })
       .rotate()
       .resize(512, 512, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
       .webp({ quality: 80 })
       .toBuffer();
     if (webp.length > TETO_DE_BYTES) return { ok: false, motivo: "pesada" };
-    return { ok: true, webp, animada: false };
+    return { ok: true, webp, animada };
   } catch {
     return { ok: false, motivo: "nao-e-imagem" };
   }
@@ -73,14 +80,15 @@ export async function listarFigurinhas(companyId: string): Promise<FigurinhaDaLi
 export async function salvarFigurinha(
   companyId: string,
   quem: { id: string; name: string },
-  dataUrl: string
+  dataUrl: string,
+  opcoes: { deMensagem?: boolean } = {}
 ): Promise<
   | { ok: true; figurinha: FigurinhaDaLista; jaExistia: boolean }
   | { ok: false; motivo: RecusaDaFigurinha }
 > {
   const bruto = bytesDaDataUrl(dataUrl);
   if (!bruto || bruto.length === 0) return { ok: false, motivo: "nao-e-imagem" };
-  const pronta = await prepararFigurinha(bruto);
+  const pronta = await prepararFigurinha(bruto, opcoes);
   if (!pronta.ok) return pronta;
 
   const hash = createHash("sha256").update(pronta.webp).digest("hex");

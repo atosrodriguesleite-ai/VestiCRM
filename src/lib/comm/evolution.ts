@@ -456,7 +456,9 @@ export async function evoSendSticker(instance: string, number: string, dataUrlOr
   return evo<{ key?: { id?: string } }>(
     "POST",
     `/message/sendSticker/${instance}`,
-    { number, sticker },
+    // o arquivo da coleção JÁ é WebP conferido: sem isto o servidor o
+    // reconverte e a figurinha animada chega parada (achado da revisão)
+    { number, sticker, notConvertSticker: true },
     EVO_MEDIA_TIMEOUT_MS,
     true // RN-048
   );

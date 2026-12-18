@@ -51,7 +51,9 @@ export async function POST(req: NextRequest) {
       dataUrl = parsed.data.dataUrl;
     }
 
-    const r = await salvarFigurinha(user.companyId, { id: user.id, name: user.name }, dataUrl);
+    const r = await salvarFigurinha(user.companyId, { id: user.id, name: user.name }, dataUrl, {
+      deMensagem: "messageId" in parsed.data,
+    });
     if (!r.ok)
       return NextResponse.json(
         { error: fraseDaRecusa(r.motivo) },

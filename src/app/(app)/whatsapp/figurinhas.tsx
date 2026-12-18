@@ -71,7 +71,7 @@ export function PainelDeFigurinhas({
       return;
     }
     if (arquivo.size > TETO_DO_ENVIO) {
-      setAviso("Imagem grande demais para virar figurinha (máximo 3,5 MB).");
+      setAviso("Imagem grande demais para virar figurinha (máximo 3 MB).");
       return;
     }
     setSubindo(true);
@@ -87,7 +87,7 @@ export function PainelDeFigurinhas({
         error?: string;
       };
       if (!res.ok || !j.figurinha) {
-        setAviso(j.error ?? "Não deu para salvar a figurinha. Tente de novo.");
+        setAviso(res.status === 413 ? "Imagem grande demais para virar figurinha (máximo 3 MB)." : j.error ?? "Não deu para salvar a figurinha. Tente de novo.");
         return;
       }
       const nova = j.figurinha;
