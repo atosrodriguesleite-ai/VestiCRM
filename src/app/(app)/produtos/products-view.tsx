@@ -1525,7 +1525,7 @@ function ProductDetailModal({
                   em Configurações (ou na tela Estoque). Cor e tamanho novos também entram por lá.
                 </p>
               )}
-              <div className="max-h-44 overflow-y-auto thin-scroll rounded-xl border border-gray-100 divide-y divide-gray-50">
+              <div className="max-h-64 overflow-y-auto thin-scroll rounded-xl border border-gray-100 divide-y divide-gray-50">
                 {product.variants
                   .filter((v) => !removedIds.includes(v.id))
                   .map((v) => (
@@ -1543,7 +1543,7 @@ function ProductDetailModal({
                               setVcores((c) => ({ ...c, [v.id]: e.target.value }))
                             }
                             title="Trocar a cor desta variação — o catálogo atualiza na hora"
-                            className={`flex-1 min-w-[4.5rem] rounded-lg border px-1.5 py-1 text-xs font-medium outline-none focus:border-brand-400 ${
+                            className={`flex-1 min-w-[4.5rem] sm:min-w-[6.5rem] rounded-lg border px-1.5 py-1 text-xs font-medium outline-none focus:border-brand-400 ${
                               (vcores[v.id] ?? v.color) !== v.color
                                 ? "border-amber-300 bg-amber-50 text-amber-900"
                                 : "border-transparent bg-transparent hover:border-gray-200"
@@ -1569,10 +1569,14 @@ function ProductDetailModal({
                         }
                         placeholder="SKU"
                         title="SKU da variação — usado pra vincular com a loja online (Nuvemshop)"
-                        // divide o espaço com a cor (que tem um mínimo): com largura
-                        // fixa, tamanho de nome comprido ("Plus 44/48") deixava a
-                        // cor com uma letra só
-                        className="flex-1 min-w-0 max-w-24 rounded-lg border border-gray-200 px-2 py-1 text-[11px] outline-none focus:border-brand-400"
+                        // Cabe o SKU inteiro ("DQM-MAR-PLUS"): o teto de 6rem mostrava
+                        // só "DQM-" e a lojista não conferia o que digitou. Cresce o
+                        // dobro da cor e tem mínimo próprio; a cor segue com o mínimo
+                        // dela e, se não couber tudo, a linha quebra (flex-wrap) em
+                        // vez de espremer um dos dois.
+                        // No celular (a letra do campo é maior) o SKU ganha a linha de
+                        // baixo inteira, e a cor fica com a de cima.
+                        className="max-sm:order-last max-sm:basis-full sm:flex-[2] sm:min-w-[7rem] rounded-lg border border-gray-200 px-2 py-1 text-xs outline-none focus:border-brand-400"
                       />
                       {(v.precoProprio?.varejo || v.precoProprio?.atacado) && (
                         // RN-118: este tamanho tem preço próprio — é o que o
