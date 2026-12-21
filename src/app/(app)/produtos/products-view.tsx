@@ -5,7 +5,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Portal } from "@/components/portal";
 import { useRouter } from "next/navigation";
-import { Split, Check, Crop, History, Images, Loader2, Lock, Package, Palette, Plus, Printer, Search, Sparkles, Star, Trash2, Upload, Wand2, X } from "lucide-react";
+import { Copy, Split, Check, Crop, History, Images, Loader2, Lock, Package, Palette, Plus, Printer, Search, Sparkles, Star, Trash2, Upload, Wand2, X } from "lucide-react";
 import { ImagemEnquadrada } from "@/components/imagem-enquadrada";
 import { EnquadrarFoto } from "@/components/produto/enquadrar-foto";
 import { mesmoEnquadramento, type Enquadramento } from "@/lib/enquadramento";
@@ -23,6 +23,7 @@ import { sugerirEmLote, type SugestaoDeCategoria } from "@/lib/organizar-catalog
 import { motivoOculto } from "@/lib/catalogo/visibilidade";
 import { DICA_DO_DONO, NOME_DO_DONO, type DonoExterno } from "@/lib/estoque/dono-do-estoque";
 import { ImprimirEtiquetas } from "@/components/imprimir-etiquetas";
+import { CriarOutrasCores } from "./outras-cores";
 
 type LibraryColor = { name: string; hex: string };
 
@@ -827,6 +828,7 @@ function ProductDetailModal({
 }) {
   const [busy, setBusy] = useState(false);
   const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const [outrasCores, setOutrasCores] = useState(false);
   // RN-059: modal de impressão das etiquetas da grade inteira
   const [imprimindo, setImprimindo] = useState(false);
   const [newVariant, setNewVariant] = useState({
@@ -1204,6 +1206,18 @@ function ProductDetailModal({
             </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {/* RN-121: a loja que cadastra um produto por cor copia o modelo */}
+            {!semCores && product.variants.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOutrasCores(true)}
+                title="Criar este mesmo modelo em outras cores (um produto para cada cor)"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 hover:border-brand-300 text-gray-600 text-xs font-medium px-2.5 py-1.5 transition"
+              >
+                <Copy className="size-3.5" />
+                Outras cores
+              </button>
+            )}
             {etiquetas && product.variants.length > 0 && (
               <button
                 type="button"
@@ -1220,6 +1234,14 @@ function ProductDetailModal({
             </button>
           </div>
         </div>
+        {outrasCores && (
+          <CriarOutrasCores
+            produto={product}
+            libraryColors={libraryColors}
+            onClose={() => setOutrasCores(false)}
+            onCriado={onChanged}
+          />
+        )}
         {imprimindo && (
           <ImprimirEtiquetas
             titulo={product.name}

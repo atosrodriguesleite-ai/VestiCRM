@@ -4497,6 +4497,61 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   de lá horas depois ("o sistema perdeu meu preço", a RN-050 em preço).
   A conta pura mora em `lib/reajuste-preco-regra.ts` (é o que a tela
   importa; o arquivo com banco não pode chegar ao navegador).
+  **RN-121 · "CRIAR EM OUTRAS CORES": O MODELO É COPIADO EM LOTE, UM
+  PRODUTO POR COR — COPIA O QUE É DO MODELO, NUNCA O QUE É DA PEÇA**
+  (`lib/outras-cores-regra.ts` pura + `lib/outras-cores.ts`, rota
+  `/api/products/[id]/outras-cores`, janela `produtos/outras-cores.tsx`,
+  botão "Outras cores" na ficha da peça, 21/12/2026): pedido do dono com o
+  print do "Decote Quadrada Com Manga · DQM - MARINHO" — *"preciso criar
+  outros iguais só que de outras cores; uma forma de copiar o modelo mudando
+  apenas as cores, o código do modelo e o SKU"*. Foi dito a ele que UM
+  produto com várias cores já vira um card por cor no catálogo
+  (`cardsDaPeca`); ele reafirmou que quer **um modelo por cor, separado**, e
+  é o padrão de várias lojas (a Toque Leve). Então: (1) **a pessoa escolhe
+  as cores** (as da loja, menos a que o modelo já é, ou escreve outra; até
+  30 por vez) e o sistema cria **um produto para cada uma, numa transação
+  só**; (2) **copia o que é do MODELO** — nome, categoria, marca, coleção,
+  descrição, custo, atacado, varejo, mínimo do atacado, peso, NCM,
+  composição, estoque mínimo, etiquetas, a unidade (RN-068), a grade de
+  TAMANHOS e o **preço próprio de cada tamanho** (RN-118,
+  `precoHerdadoDoTamanho`) — e **nunca o que é da peça ou de outro
+  sistema**: estoque (nasce zero, sem movimento no livro), fotos e vídeo
+  (são da outra cor), código de barras (o banco gera um novo, RN-059) e o
+  vínculo com a Nuvemshop e o Jueri; (3) **nome, código e SKU são SUGERIDOS
+  e editáveis**, pela MESMA função na janela e na porta (`montarCopias`): a
+  cor antiga é trocada pela nova onde aparece, sem ligar para acento e caixa
+  e só em palavra inteira ("DQM - MARINHO" → "DQM - PRETO"; a cor de duas
+  palavras é achada pela palavra mais longa; sem a cor no código, ela entra
+  no fim); no SKU das variações o sistema descobre o pedaço da cor
+  (`padraoDoSku`: "DQM-MAR-P", o "MAR") e troca pela sigla da cor nova, do
+  mesmo tamanho — **só com certeza** (modelo de uma cor só, todas as
+  variações com SKU, todas concordando, e o pedaço não é o tamanho); **sem
+  certeza as variações nascem SEM SKU**, nunca com o da origem (SKU repetido
+  trava a ligação com a loja online, RN-014/RN-072), e a janela diz; (4)
+  **repetido é recusado ANTES de criar, dizendo a cor e o campo**
+  (`validarCopias`): código de modelo ou SKU de variação que já existe na
+  loja ou se repete no lote — comparados pelo que a pessoa VÊ (acento, caixa
+  e espaço não contam) —, a cor que o modelo já é, cor repetida e campo em
+  branco; nada fica pela metade, e o único do banco é a segunda tranca
+  (P2002 → 409); (5) **"Deixar os modelos novos ativos"** nasce marcado:
+  **sem foto a vitrine não mostra a peça** (`motivoOculto`), então ativo e
+  sem foto é invisível até a foto entrar; desmarcado, nascem pausados;
+  (6) tudo recortado pela loja da sessão (RN-013), quem pode é quem já cria
+  produto, a chavinha **sob encomenda** (RN-076) só acompanha a cópia feita
+  pela gerência (de outra pessoa, a cópia segue a categoria, e a janela
+  diz), e fica na Central de Comunicação (`produtos.outras-cores`: quem, o
+  modelo de origem e os criados). **Limites ditos**: a cópia usa o que está
+  SALVO na ficha (o que foi mudado e não salvo não vai, e a janela avisa);
+  foto e estoque são postos depois, modelo a modelo; o modelo com mais de
+  uma cor copia a grade de tamanhos, mas não há sugestão de SKU; os
+  modelos criados não ficam ligados entre si (mudar o preço de um não muda
+  os irmãos — para isso, o reajuste por categoria, RN-056); o produto da
+  Nuvemshop copiado nasce só aqui (se a loja criar o mesmo SKU lá, a
+  sincronização liga pelo SKU, como sempre); loja que esconde as cores não
+  vê o botão; e não foi testado num celular de verdade. Provado contra o
+  Postgres local (`scripts/e2e-outras-cores.ts`, 23 conferências) e guardado
+  em `outras-cores.test.ts` (a regra) e `outras-cores.test.tsx` (a janela
+  em jsdom).
 - **Etiquetas** (gated por loja, `Company.etiquetasEnabled`, porteira em
   `lib/etiquetas/gate.ts`; desenhado com o dono em 18/09/2026, em quatro
   etapas — código por variação, etiqueta de embalagem com impressão em lote,
