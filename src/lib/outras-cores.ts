@@ -130,7 +130,7 @@ export async function criarEmOutrasCores(
         },
       });
       return out;
-    });
+    }, { timeout: 30_000, maxWait: 10_000 });
     return { ok: true, criados, semSku: copias.some((c) => c.sigla === null), encomendaNaoCopiada };
   } catch (e) {
     // outra aba criou o mesmo código entre a conferência e a gravação: o

@@ -65,6 +65,14 @@ describe("escolher as cores", () => {
     expect((screen.getByLabelText("Código do modelo na cor Terracota") as HTMLInputElement).value).toBe("DQM - TERRACOTA");
   });
 
+  it("cor digitada que a loja já tem entra com a grafia da loja", () => {
+    abrir();
+    fireEvent.change(screen.getByLabelText("Outra cor"), { target: { value: "preto" } });
+    fireEvent.click(screen.getByRole("button", { name: /Adicionar/ }));
+    expect(screen.getByLabelText("Código do modelo na cor Preto")).toBeTruthy();
+    expect(screen.queryByLabelText("Código do modelo na cor preto")).toBeNull();
+  });
+
   it("duas cores com a mesma sigla travam o botão até a pessoa trocar uma", () => {
     abrir();
     fireEvent.click(screen.getByRole("button", { name: /Verde Militar/ }));

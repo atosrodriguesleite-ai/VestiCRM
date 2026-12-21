@@ -93,6 +93,24 @@ describe("o SKU das variações", () => {
   });
 });
 
+describe("achados da revisão", () => {
+  it("o NOME nunca perde o acento da cor nova; o código sem acento, sim", () => {
+    expect(sugerirNome("Blusa Marinho", "Marinho", "Café")).toBe("Blusa Café");
+    expect(sugerirCodigo("BLU - MARINHO", "Marinho", "Café")).toBe("BLU - CAFE");
+  });
+
+  it("código com a SIGLA da cor troca a sigla (RQD-MAR → RQD-PRE)", () => {
+    const variants = ["P", "M"].map((size) => ({ color: "Marinho", size, sku: `RQD-MAR-${size}` }));
+    const [c] = montarCopias({ name: "Regata Quadrada", sku: "RQD-MAR", variants }, [{ cor: "Preto" }]);
+    expect(c.codigo).toBe("RQD-PRE");
+  });
+
+  it("o primeiro pedaço do SKU com 2 letras é o MODELO, não a cor", () => {
+    const variants = ["P", "M"].map((size) => ({ color: "Marinho", size, sku: `MA-001-${size}` }));
+    expect(padraoDoSku(variants)).toBeNull();
+  });
+});
+
 describe("as cópias montadas", () => {
   it("o caso do dono: mesmo nome, código e SKU com a cor nova, mesmos tamanhos", () => {
     const [preto, vinho] = montarCopias(dqm, [{ cor: "Preto" }, { cor: "Vinho" }]);

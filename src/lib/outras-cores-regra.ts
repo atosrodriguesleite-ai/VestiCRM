@@ -55,9 +55,10 @@ export function corUnica(variants: readonly { color: string }[]): string | null 
 const ehAscii = (s: string) => !/[^\x00-\x7f]/.test(s);
 
 /** a cor nova escrita no "jeito" do trecho que ela substitui */
-function noJeitoDe(modelo: string, corNova: string, textoInteiro: string): string {
+function noJeitoDe(modelo: string, corNova: string, textoInteiro: string, codigo: boolean): string {
   let cor = corNova.trim();
-  if (ehAscii(textoInteiro)) cor = semAcento(cor);
+  // só o CÓDIGO sem acento perde o acento da cor; o nome nunca ("Blusa Café")
+  if (codigo && ehAscii(textoInteiro)) cor = semAcento(cor);
   const letras = modelo.replace(/[^A-Za-zÀ-ÿ]/g, "");
   if (letras && letras === letras.toUpperCase()) return cor.toUpperCase();
   if (letras && letras === letras.toLowerCase()) return cor.toLowerCase();
@@ -74,7 +75,8 @@ function noJeitoDe(modelo: string, corNova: string, textoInteiro: string): strin
 export function trocarCorNoTexto(
   texto: string,
   corAntiga: string | null,
-  corNova: string
+  corNova: string,
+  codigo = false
 ): { texto: string; trocou: boolean } {
   if (!corAntiga || !chave(corAntiga) || !chave(corNova)) return { texto, trocou: false };
   // o texto sem acento tem o MESMO tamanho do original só quando cada letra
@@ -96,7 +98,7 @@ export function trocarCorNoTexto(
     const fim = inicio + m[2].length;
     const trecho = original.slice(inicio, fim);
     return {
-      texto: original.slice(0, inicio) + noJeitoDe(trecho, corNova, original) + original.slice(fim),
+      texto: original.slice(0, inicio) + noJeitoDe(trecho, corNova, original, codigo) + original.slice(fim),
       trocou: true,
     };
   }
@@ -112,11 +114,26 @@ export function sugerirNome(nome: string, corAntiga: string | null, corNova: str
  * O código da cópia: "DQM - MARINHO" → "DQM - PRETO". Se o código não traz a
  * cor, ela é acrescentada no fim ("DQM" → "DQM - PRETO"), no jeito do código.
  */
-export function sugerirCodigo(codigo: string, corAntiga: string | null, corNova: string): string {
-  const r = trocarCorNoTexto(codigo, corAntiga, corNova);
+export function sugerirCodigo(
+  codigo: string,
+  corAntiga: string | null,
+  corNova: string,
+  padrao: PadraoDoSku | null = null
+): string {
+  const r = trocarCorNoTexto(codigo, corAntiga, corNova, true);
   if (r.trocou) return r.texto.slice(0, TETO_DO_CODIGO);
   const base = codigo.trim();
-  const cor = noJeitoDe(base || "A", corNova, base);
+  // o código traz a SIGLA da cor ("RQD-MAR"): troca pela sigla nova ("RQD-PRE")
+  if (padrao) {
+    const ps = pedacos(base);
+    const i = ps.findIndex((p, k) => k % 2 === 0 && k > 0 && chave(p) === chave(padrao.sigla));
+    const nova = sugerirSigla(padrao, corNova);
+    if (i > 0 && nova) {
+      ps[i] = nova;
+      return ps.join("").slice(0, TETO_DO_CODIGO);
+    }
+  }
+  const cor = noJeitoDe(base || "A", corNova, base, true);
   return (base ? `${base} - ${cor}` : cor).slice(0, TETO_DO_CODIGO);
 }
 
@@ -158,7 +175,8 @@ export function padraoDoSku(variants: readonly VariacaoDeOrigem[]): PadraoDoSku 
     ordem.push(ordem.shift()!);
     for (const i of ordem) {
       const p = chave(ps[i]).replace(/[^a-z0-9]/g, "");
-      if (p.length < 2 || p === chaveDoSku(v.size)) continue;
+      // o primeiro pedaço costuma ser o MODELO ("MA-001-P"): só vale como cor com 3+ letras
+      if (p.length < (i === 0 ? 3 : 2) || p === chaveDoSku(v.size)) continue;
       const palavra = palavras.findIndex((w) => w.startsWith(p));
       if (palavra >= 0) {
         daVez = { indice: i, sigla: ps[i], palavra };
@@ -244,7 +262,7 @@ export function montarCopias(origem: ModeloDeOrigem, ajustes: readonly AjusteDaC
     return {
       cor,
       nome: a.nome !== undefined ? a.nome.trim() : sugerirNome(origem.name, antiga, cor),
-      codigo: a.codigo !== undefined ? a.codigo.trim() : sugerirCodigo(origem.sku, antiga, cor),
+      codigo: a.codigo !== undefined ? a.codigo.trim() : sugerirCodigo(origem.sku, antiga, cor, padrao),
       sigla,
       variacoes: tamanhos.map((size) => {
         const de = origem.variants.find((v) => v.size.trim() === size);

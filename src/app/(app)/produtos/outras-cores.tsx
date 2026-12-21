@@ -78,8 +78,10 @@ export function CriarOutrasCores({
   }
 
   function adicionarOutra() {
-    const cor = outra.replace(/\s+/g, " ").trim();
-    if (!cor) return;
+    const digitada = outra.replace(/\s+/g, " ").trim();
+    if (!digitada) return;
+    // a cor que a loja já tem entra com a grafia DA LOJA ("preto" → "Preto")
+    const cor = libraryColors.find((l) => chave(l.name) === chave(digitada))?.name ?? digitada;
     if (doModelo.has(chave(cor))) {
       setErro("Este modelo já é desta cor.");
       return;
