@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   statusDoRastreio,
+  situacaoPeloRastreio,
+  statusNaoLido,
+  palavraDesconhecida,
   statusDoPedidoPeloRastreio,
   novoCodigoPublico,
   linkDoRastreio,
@@ -43,6 +46,46 @@ describe("a trava de ouro: rastreio nunca inventa venda", () => {
     expect(statusDoRastreio("banana")).toBeNull();
     expect(statusDoRastreio(null)).toBeNull();
     expect(statusDoPedidoPeloRastreio("PAGO", null)).toBeNull();
+  });
+  it("palavra desconhecida COM data de postagem é postado (o relato do Ponto Parceiro)", () => {
+    const dia = new Date("2026-12-21T15:00:00Z");
+    expect(situacaoPeloRastreio({ status: "banana", postedAt: dia })).toBe("POSTADO");
+    expect(situacaoPeloRastreio({ status: "released", postedAt: dia })).toBe("POSTADO");
+    expect(situacaoPeloRastreio({ status: null, postedAt: dia, deliveredAt: dia })).toBe("ENTREGUE");
+    // e daí o pedido em separação anda
+    expect(
+      statusDoPedidoPeloRastreio("SEPARACAO", situacaoPeloRastreio({ status: "banana", postedAt: dia }))
+    ).toBe("ENVIADO");
+  });
+  it("palavra CONHECIDA manda mais que a data; sem data e sem palavra, não mexe", () => {
+    const dia = new Date("2026-12-21T15:00:00Z");
+    expect(situacaoPeloRastreio({ status: "canceled", postedAt: dia })).toBe("CANCELADO");
+    expect(situacaoPeloRastreio({ status: "undelivered", postedAt: dia, deliveredAt: dia })).toBe("DEVOLVIDO");
+    expect(situacaoPeloRastreio({ status: "posted", postedAt: null })).toBe("POSTADO");
+    expect(situacaoPeloRastreio({ status: "released", postedAt: null })).toBeNull();
+    expect(situacaoPeloRastreio({ status: "banana" })).toBeNull();
+    // palavra de PROBLEMA não anda pela data, e é dita como não lida
+    expect(situacaoPeloRastreio({ status: "suspended", postedAt: dia })).toBeNull();
+    expect(situacaoPeloRastreio({ status: "Expired ", postedAt: dia, deliveredAt: dia })).toBeNull();
+    expect(statusNaoLido({ status: "suspended", postedAt: dia })).toBe("suspended");
+  });
+  it("status que o sistema não leu é DITO — menos o 'ainda não saiu' de toda etiqueta nova", () => {
+    expect(statusNaoLido({ status: "Banana " })).toBe("banana");
+    expect(statusNaoLido({ status: "released" })).toBeNull();
+    expect(statusNaoLido({ status: "pending" })).toBeNull();
+    expect(statusNaoLido({ status: null })).toBeNull();
+    expect(statusNaoLido({ status: "posted" })).toBeNull();
+    expect(statusNaoLido({ status: "banana", postedAt: new Date() })).toBeNull();
+  });
+  it("palavra desconhecida vai para a Saúde mesmo quando a data fez o pedido andar", () => {
+    expect(palavraDesconhecida("Banana ")).toBe("banana");
+    expect(palavraDesconhecida("posted")).toBeNull();
+    expect(palavraDesconhecida("released")).toBeNull();
+    expect(palavraDesconhecida(null)).toBeNull();
+    // o freio contra linha repetida confere o BANCO, não só a memória da instância
+    const lib = ler("src/lib/rastreio.ts");
+    expect(lib).toContain("db.errorLog.findFirst");
+    expect(lib).toContain("alarme: false");
   });
   it("tradução do status cru do Melhor Envio", () => {
     expect(statusDoRastreio("delivered")).toBe("ENTREGUE");

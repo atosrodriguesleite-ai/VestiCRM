@@ -883,6 +883,8 @@ export async function meTracking(
   status: string | null;
   postedAt: Date | null;
   deliveredAt: Date | null;
+  /** a resposta crua daquele envio (cortada) — só para diagnóstico na Saúde */
+  bruto: string;
 } | null> {
   const r = await meApi<
     Record<
@@ -902,6 +904,7 @@ export async function meTracking(
     status: info.status ?? null,
     postedAt: dataDoMe(info.posted_at),
     deliveredAt: dataDoMe(info.delivered_at),
+    bruto: JSON.stringify(info).slice(0, 800),
   };
 }
 

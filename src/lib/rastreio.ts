@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { descartarSeparacaoAtiva, travarPedido } from "./etiquetas/separacao";
 import { saiuDaFila } from "./etiquetas/separacao-regra";
 import { db } from "./db";
+import { logServerError } from "./health";
 import { meTracking } from "./melhorenvio";
 import { orderNumber, PAID_ORDER_STATUSES } from "./orders";
 import { atrasoDoEnvio, avisoDeAtraso, carimboDaPostagem, ondeAtrasado } from "./envios/painel";
@@ -79,6 +80,105 @@ export function statusDoRastreio(bruto: string | null | undefined): string | nul
   // antes sumia no "desconhecido" e a venda voltava sem ninguém saber
   if (s === "undelivered" || s === "returned" || s === "returning") return "DEVOLVIDO";
   return null;
+}
+
+/** Palavras de problema: com elas a data de postagem NÃO faz o pedido andar sozinho. */
+const PROBLEMA_NAO_ANDA = new Set(["suspended", "expired", "paused", "blocked"]);
+
+/**
+ * A situação que a resposta INTEIRA do Melhor Envio pede — a palavra do
+ * status e, quando ela não é uma das que conhecemos, as DATAS.
+ *
+ * Relato do dono (22/12/2026): pedidos postados (Jadlog, "Postado no Ponto
+ * Parceiro" no painel do Melhor Envio) seguiam em "Separação" aqui. O sistema
+ * só andava com a palavra exata "posted"; qualquer outra era "desconhecido =
+ * não mexe", em silêncio. A data de postagem preenchida é prova de que a
+ * caixa saiu, seja qual for a palavra — e a de entrega, de que chegou. Palavra
+ * CONHECIDA continua mandando (cancelado e devolvido não viram "postado" por
+ * terem data de postagem).
+ */
+export function situacaoPeloRastreio(t: {
+  status: string | null | undefined;
+  postedAt?: Date | null;
+  deliveredAt?: Date | null;
+}): string | null {
+  const pelaPalavra = statusDoRastreio(t.status);
+  if (pelaPalavra) return pelaPalavra;
+  // palavra de PROBLEMA não anda pela data (achado da revisão): a etiqueta
+  // suspensa depois de postada traria a data de postagem e o pedido viraria
+  // "Enviado" sozinho. Ela fica como "não lida" — dita na ficha e na Saúde
+  if (PROBLEMA_NAO_ANDA.has((t.status ?? "").trim().toLowerCase())) return null;
+  if (t.deliveredAt) return "ENTREGUE";
+  if (t.postedAt) return "POSTADO";
+  return null;
+}
+
+/** Palavras do Melhor Envio que querem dizer "ainda não saiu" — o normal de toda etiqueta nova. */
+const ANTES_DE_SAIR = new Set(["", "pending", "released"]);
+
+/**
+ * A palavra que o Melhor Envio mandou e o sistema NÃO soube ler — ou null
+ * quando ele leu (pela palavra ou pelas datas) ou quando é só "ainda não
+ * saiu". É o que a ficha mostra e o que vai para a Saúde: status novo de
+ * transportadora não pode mais ficar parado sem ninguém saber por quê.
+ */
+export function statusNaoLido(t: {
+  status: string | null | undefined;
+  postedAt?: Date | null;
+  deliveredAt?: Date | null;
+}): string | null {
+  if (situacaoPeloRastreio(t)) return null;
+  const s = (t.status ?? "").trim().toLowerCase();
+  return ANTES_DE_SAIR.has(s) ? null : s.slice(0, 60);
+}
+
+/**
+ * A palavra do Melhor Envio que o sistema NÃO conhece — tenha ou não data.
+ * A que veio com data fez o pedido andar (`situacaoPeloRastreio`), mas andou
+ * por uma palavra que ninguém mapeou: ela também vai para a Saúde, para ser
+ * conferida com a resposta crua na mão (uma palavra de problema que traga
+ * data de postagem se descobre assim, não por palpite — achado da revisão).
+ */
+export function palavraDesconhecida(status: string | null | undefined): string | null {
+  if (statusDoRastreio(status)) return null;
+  const s = (status ?? "").trim().toLowerCase();
+  return ANTES_DE_SAIR.has(s) ? null : s.slice(0, 60);
+}
+
+/** palavra desconhecida que esta instância já contou (primeiro freio, sem ida ao banco) */
+const palavrasJaDitas = new Set<string>();
+
+/**
+ * Conta à Saúde, SEM alarme (é pista, não emergência — a régua da RN-066), a
+ * palavra que o sistema não conhece: uma linha por palavra por DIA. O freio em
+ * memória sozinho não basta (cada instância nova da Vercel começa vazia e a
+ * mesma linha inflaria a conta de erros — achado da revisão): antes de gravar,
+ * confere no banco se a mesma frase já está lá nas últimas 24 h.
+ */
+async function contarPalavraDesconhecida(t: {
+  status: string | null;
+  postedAt?: Date | null;
+  deliveredAt?: Date | null;
+  bruto?: string;
+}): Promise<void> {
+  const palavra = palavraDesconhecida(t.status);
+  if (!palavra || palavrasJaDitas.has(palavra)) return;
+  palavrasJaDitas.add(palavra);
+  const leuPelaData = situacaoPeloRastreio(t);
+  const message = leuPelaData
+    ? `Rastreio: o Melhor Envio respondeu o status "${palavra}", que o sistema não conhece — o pedido andou pela DATA (${leuPelaData}). Conferir e mapear a palavra.`
+    : `Rastreio: o Melhor Envio respondeu o status "${palavra}", que o sistema não sabe ler — o pedido não anda sozinho com ele.`;
+  const jaContou = await db.errorLog.findFirst({
+    where: {
+      source: "watchdog",
+      path: "rastreio",
+      message,
+      createdAt: { gt: new Date(Date.now() - 24 * 60 * 60_000) },
+    },
+    select: { id: true },
+  });
+  if (jaContou) return;
+  await logServerError({ source: "watchdog", path: "rastreio", message, detail: t.bruto ?? null, alarme: false });
 }
 
 /** A situação nova pode substituir a atual? (só para frente; cancelado à parte) */
@@ -167,7 +267,7 @@ export async function aplicarRastreio(args: {
     if (!pedido) return envio;
     const cancelado = pedido.status === "CANCELADO";
 
-    const resposta = statusDoRastreio(tracking.status);
+    const resposta = situacaoPeloRastreio(tracking);
     // SÓ PARA FRENTE também na situação do envio: "delivered" e depois
     // "posted" (o ME oscila) fazia a página da cliente voltar de "Entregue"
     // para "A caminho" e o envio reentrava na fila para sempre.
@@ -535,6 +635,7 @@ export async function atualizarRastreiosSeDevido(): Promise<void> {
             return;
           }
           await aplicarRastreio({ companyId: e.order.companyId, envio: e, tracking: t });
+          await contarPalavraDesconhecida(t).catch(() => {});
         })
       );
     }

@@ -108,6 +108,7 @@ export function EnvioFrete({
   const router = useRouter();
   const [ship, setShip] = useState<Ship>(initialShipping);
   const [quotes, setQuotes] = useState<Quote[] | null>(null);
+  const [avisoRastreio, setAvisoRastreio] = useState<string | null>(null);
   const [recusadas, setRecusadas] = useState<Recusa[]>([]);
   // situação da nota NA HORA DA COTAÇÃO (a tela pode estar aberta desde antes
   // de a nota ser emitida — prometer o documento errado é pior que não dizer)
@@ -395,6 +396,16 @@ export function EnvioFrete({
       setShip(d.shipping);
       router.refresh();
     }
+    // a consulta que não resolveu DIZ por quê (antes o botão girava e nada mudava)
+    setAvisoRastreio(
+      !res.ok
+        ? "Não consegui consultar agora. Tente de novo em instantes."
+        : d.rastreio?.falhou
+          ? "O Melhor Envio não respondeu agora. Tente de novo em alguns minutos; se continuar, confira a conexão do Melhor Envio em Configurações."
+          : d.rastreio?.naoLido
+            ? `O Melhor Envio respondeu a situação "${d.rastreio.naoLido}", que o sistema ainda não sabe ler. Se o pacote já saiu, marque o pedido como Enviado e avise o suporte com esta frase.`
+            : null
+    );
   }
 
   async function copiarCodigo() {
@@ -526,6 +537,11 @@ export function EnvioFrete({
               atualizar
             </button>
           </div>
+          {avisoRastreio && (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              {avisoRastreio}
+            </p>
+          )}
 
           {/* RASTREIO PARA A CLIENTE: um clique manda o link no WhatsApp
               dela (pela conexão da loja, fica registrado na conversa) — sem

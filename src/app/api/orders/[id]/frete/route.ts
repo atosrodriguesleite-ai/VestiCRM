@@ -16,7 +16,7 @@ import {
   pesoDoPedidoKg,
   volumesDoEnvio,
 } from "@/lib/melhorenvio";
-import { aplicarRastreio, novoCodigoPublico } from "@/lib/rastreio";
+import { aplicarRastreio, novoCodigoPublico, statusNaoLido } from "@/lib/rastreio";
 import { normalizarPrazoDias } from "@/lib/envios/painel";
 import {
   lerMedidasPorCategoria,
@@ -77,11 +77,15 @@ export async function GET(
       return NextResponse.json({ error: "Módulo Envios não contratado." }, { status: 403 });
 
     let ship = order.shipping;
+    let rastreio: { falhou: boolean; naoLido: string | null } | null = null;
     // rastreio ao vivo: consulta o ME, guarda o que mudou e FAZ O PEDIDO
     // ANDAR (postado → Enviado, chegou → Entregue) — mesma régua da
     // varredura de carona, em lib/rastreio.ts (fonte única).
     if (ship?.meOrderId && conn && ship.meStatus !== "CANCELADO") {
       const t = await meTracking(user.companyId, ship.meOrderId).catch(() => null);
+      // o que a consulta ao vivo NÃO conseguiu — sem resposta do Melhor Envio,
+      // ou uma palavra que o sistema não sabe ler — é dito na ficha, nunca calado
+      rastreio = { falhou: !t, naoLido: t ? statusNaoLido(t) : null };
       if (t) {
         const atualizado = await aplicarRastreio({
           companyId: user.companyId,
@@ -91,7 +95,7 @@ export async function GET(
         ship = { ...ship, ...atualizado };
       }
     }
-    return NextResponse.json({ connected: Boolean(conn), shipping: ship });
+    return NextResponse.json({ connected: Boolean(conn), shipping: ship, rastreio });
   } catch (e) {
     if (e instanceof AuthError)
       return NextResponse.json({ error: "Não autenticado" }, { status: 401 });

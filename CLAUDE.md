@@ -6409,6 +6409,19 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   min, e a vendedora pode reenviar. Próxima entrega: o `send.message`
   alimentar a mesma adoção da bolha (por id e por texto), com prova contra
   aviso de verdade do servidor — não fingido.
+- 🟡 **Rastreio que não anda o pedido (22/12/2026)**: relato do dono — pedidos
+  postados pela Jadlog ("Postado no Ponto Parceiro" no painel do Melhor
+  Envio) seguiam em "Separação" aqui. O sistema só andava com a palavra exata
+  "posted" e calava para qualquer outra. Agora a DATA de postagem/entrega
+  também vale (`situacaoPeloRastreio`), e a palavra que o sistema não lê é
+  dita na ficha (botão "atualizar" do Envio) e vai para a Saúde com a
+  resposta crua (`statusNaoLido`/`palavraDesconhecida`, uma linha por
+  palavra por dia, sem alarme; provado em `scripts/e2e-rastreio-pela-data.ts`).
+  **A causa NÃO foi confirmada**: daqui não
+  se vê o que o Melhor Envio responde para esse estado (pode ser que ele só
+  conte "postado" quando a Jadlog coleta no ponto). Próximo passo: olhar a
+  linha "Rastreio: o Melhor Envio respondeu o status…" na Saúde, ou a frase
+  da ficha, e mapear a palavra com prova — não por palpite.
 - WhatsApp/Evolution: operacional em produção (conexão, tempo real, mídia).
   **Pendente**: ligar `DATABASE_SAVE_DATA_HISTORIC/NEW_MESSAGE/CHATS/CONTACTS=true`
   no compose do servidor Evolution (Hostinger, via Editor .yaml) e reconectar
