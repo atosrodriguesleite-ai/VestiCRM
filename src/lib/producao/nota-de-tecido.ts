@@ -10,6 +10,7 @@
 
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { TETO_DE_PARTES, partesIguais } from "@/lib/producao/tecido-do-corte";
 import {
   CORES_COMUNS,
   lerNotaDeTecido,
@@ -136,6 +137,11 @@ export type EscolhaDaLinha = {
   color: string;
   /** só vale quando a linha da nota NÃO é em kg */
   kg?: number | null;
+  /**
+   * quantos rolos FÍSICOS vieram nesta linha (RN-124). A nota só diz os
+   * quilos; os quilos são divididos por igual entre eles. Sem dizer, é 1.
+   */
+  rolos?: number | null;
 };
 
 export type Lancado = {
@@ -266,17 +272,21 @@ export async function lancarNota(
           }
         }
         const preco = precoPorKg(item.valorTotal, kg);
-        await tx.fabricRoll.create({
-          data: {
+        // um rolo do sistema para cada rolo FÍSICO (RN-124): na mesa de corte
+        // se conta em rolos, e é o rolo que o corte baixa
+        const quantos = Math.min(TETO_DE_PARTES, Math.max(1, Math.floor(escolha.rolos ?? 1)));
+        const pesos = partesIguais(kg, quantos).filter((p) => p > 0);
+        await tx.fabricRoll.createMany({
+          data: pesos.map((p) => ({
             fabricId: tecido.id,
             color: cor,
             lotCode: `NF ${nota.numero}`.slice(0, 60),
-            weightKg: kg,
-            remainingKg: kg,
+            weightKg: p,
+            remainingKg: p,
             pricePerKg: preco,
             notes: item.descricao.slice(0, 500),
             invoiceId: nf.id,
-          },
+          })),
         });
         // a memória: da próxima vez este código do fornecedor já vem escolhido
         if (item.codigo) {

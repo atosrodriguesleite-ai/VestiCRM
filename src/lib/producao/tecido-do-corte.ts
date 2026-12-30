@@ -23,6 +23,8 @@ export type RoloComSaldo = {
   arrivedAt: string;
   /** lote/nota do rolo ("NF 555841"), para dizer de onde o corte sai */
   lotCode?: string | null;
+  /** peso com que o rolo chegou — menos que isso em saldo = rolo já começado */
+  weightKg?: number;
 };
 
 export type CorDoTecido = {
@@ -31,8 +33,10 @@ export type CorDoTecido = {
   color: string;
   /** a soma do que resta em todos os rolos desta cor */
   remainingKg: number;
-  /** do mais antigo para o mais novo */
+  /** o já começado primeiro; depois, do mais antigo para o mais novo */
   rolos: RoloComSaldo[];
+  /** quantos destes rolos já foram começados em outro corte */
+  comecados: number;
 };
 
 export type TecidoComSaldo = {
@@ -56,6 +60,10 @@ export const chaveDoPar = (fabricId: string, color: string) => `${fabricId}|${ig
 
 const milesimos = (kg: number) => Math.round(kg * 1000);
 
+/** rolo de que já saiu tecido: o que resta é menos do que chegou */
+export const jaComecado = (r: Pick<RoloComSaldo, "remainingKg" | "weightKg">) =>
+  r.weightKg != null && milesimos(r.remainingKg) < milesimos(r.weightKg);
+
 /** Os rolos com saldo, agrupados por tecido e, dentro dele, por cor. */
 export function tecidosComSaldo(rolos: RoloComSaldo[]): TecidoComSaldo[] {
   const tecidos = new Map<string, TecidoComSaldo>();
@@ -77,7 +85,7 @@ export function tecidosComSaldo(rolos: RoloComSaldo[]): TecidoComSaldo[] {
     const chave = chaveDoPar(r.fabricId, r.color);
     let c = t.cores.find((x) => x.chave === chave);
     if (!c) {
-      c = { chave, color: r.color.trim(), remainingKg: 0, rolos: [] };
+      c = { chave, color: r.color.trim(), remainingKg: 0, rolos: [], comecados: 0 };
       t.cores.push(c);
     }
     c.rolos.push(r);
@@ -85,7 +93,15 @@ export function tecidosComSaldo(rolos: RoloComSaldo[]): TecidoComSaldo[] {
   const lista = [...tecidos.values()];
   for (const t of lista) {
     for (const c of t.cores) {
-      c.rolos.sort((a, b) => a.arrivedAt.localeCompare(b.arrivedAt) || a.id.localeCompare(b.id));
+      // o rolo já começado sai primeiro (é o que está aberto na prateleira);
+      // depois, o mais antigo
+      c.rolos.sort(
+        (a, b) =>
+          Number(jaComecado(b)) - Number(jaComecado(a)) ||
+          a.arrivedAt.localeCompare(b.arrivedAt) ||
+          a.id.localeCompare(b.id)
+      );
+      c.comecados = c.rolos.filter(jaComecado).length;
       c.remainingKg = c.rolos.reduce((a, r) => a + milesimos(r.remainingKg), 0) / 1000;
     }
     t.cores.sort((a, b) => a.color.localeCompare(b.color, "pt-BR"));
@@ -152,6 +168,40 @@ export function rolosDoCorte(
   return { ok: true, rolos };
 }
 
+/**
+ * NA MESA SE CONTA EM ROLOS, NÃO EM QUILOS (RN-124): "usei 2 rolos de
+ * vermelho", ou "1 rolo e meio". Vira quilos pela mesma fila da repartição:
+ * os rolos inteiros dão tudo o que têm, e a fração é do rolo seguinte. Mais
+ * rolos do que há, ou número que não é número: nulo.
+ */
+export function kgDosRolos(cor: CorDoTecido, quantos: number): number | null {
+  if (!(quantos > 0) || quantos > cor.rolos.length + 1e-9) return null;
+  const inteiros = Math.min(cor.rolos.length, Math.floor(quantos + 1e-9));
+  const fracao = Math.max(0, quantos - inteiros);
+  let mil = 0;
+  for (let i = 0; i < inteiros; i++) mil += milesimos(cor.rolos[i].remainingKg);
+  if (fracao > 1e-9 && cor.rolos[inteiros]) mil += Math.round(milesimos(cor.rolos[inteiros].remainingKg) * fracao);
+  return mil > 0 ? mil / 1000 : null;
+}
+
+/**
+ * Os quilos de uma linha da nota divididos em N rolos IGUAIS: cada um em
+ * gramas inteiros, e o ÚLTIMO leva o que falta para fechar no número da
+ * nota — que pode ter 4 casas, e não é arredondado (achado da revisão: um
+ * rolo só grava os quilos exatos, senão quilos × valor do quilo deixava de
+ * fechar com o total da nota).
+ */
+export function partesIguais(kg: number, partes: number): number[] {
+  const n = Math.max(1, Math.floor(partes));
+  if (n === 1) return [kg];
+  const cada = Math.floor((kg * 1000) / n + 1e-6) / 1000;
+  const ultimo = Math.round((kg - cada * (n - 1)) * 1e6) / 1e6;
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? ultimo : cada));
+}
+
+/** teto de rolos em que uma linha da nota (ou um rolo) pode ser dividida */
+export const TETO_DE_PARTES = 40;
+
 /** teto de rolos que a porta do corte recebe de uma vez */
 export const TETO_DE_ROLOS = 60;
 
@@ -167,7 +217,7 @@ export function deOndeSai(cor: CorDoTecido, kg: number): string | null {
     const rolo = cor.rolos.find((x) => x.id === p.rollId);
     return `${kgBR(p.kg)} kg do ${rolo?.lotCode?.trim() || "rolo sem lote"}`;
   });
-  return `Sai de ${r.rolos.length} rolos, do mais antigo para o mais novo: ${partes.join(" + ")}.`;
+  return `Sai de ${r.rolos.length} rolos, nesta ordem: ${partes.join(" + ")}.`;
 }
 
 export const kgBR = (kg: number) =>

@@ -11,6 +11,13 @@ import { TETO_DE_ROLOS } from "@/lib/producao/tecido-do-corte";
  * rolo na criação e calcula o enfesto somando os metros de todos.
  */
 
+/** o saldo do rolo deixou de cobrir o corte entre a conferência e a baixa */
+class SaldoMudou extends Error {
+  constructor(public rolo: { color: string; fabric: { name: string } }) {
+    super("saldo mudou");
+  }
+}
+
 const schema = z.object({
   rolos: z
     .array(
@@ -119,10 +126,15 @@ export async function POST(req: NextRequest) {
 
     const cut = await db.$transaction(async (tx) => {
       for (const r of d.rolos) {
-        await tx.fabricRoll.update({
-          where: { id: r.rollId },
+        // BAIXA CONDICIONADA (achado da revisão): a conferência de cima leu o
+        // saldo fora da transação, e a repartição automática faz todo corte
+        // da mesma cor mirar o MESMO rolo — dois ao mesmo tempo, ou um rolo
+        // dividido no meio, deixavam o saldo negativo. Só baixa se ainda cobre.
+        const baixou = await tx.fabricRoll.updateMany({
+          where: { id: r.rollId, remainingKg: { gte: r.kg - 0.001 } },
           data: { remainingKg: { decrement: r.kg } },
         });
+        if (baixou.count === 0) throw new SaldoMudou(byId.get(r.rollId)!);
       }
       const novo = await tx.cutTicket.create({
         data: {
@@ -157,6 +169,14 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(cut, { status: 201 });
   } catch (e) {
+    if (e instanceof SaldoMudou) {
+      return NextResponse.json(
+        {
+          error: `O estoque de ${e.rolo.fabric.name} — ${e.rolo.color} mudou enquanto você registrava (outro corte usou este tecido). Confira os números e tente de novo.`,
+        },
+        { status: 409 }
+      );
+    }
     return producaoErro(e);
   }
 }

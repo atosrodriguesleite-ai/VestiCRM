@@ -23,6 +23,8 @@ const linha = z.object({
     .optional(),
   color: z.string().max(60),
   kg: z.number().nullable().optional(),
+  // quantos rolos físicos vieram na linha (RN-124); o servidor corta no teto
+  rolos: z.number().int().positive().max(1000).nullable().optional(),
 });
 const schema = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("ler"), xml: z.string().min(1).max(4_000_000) }),

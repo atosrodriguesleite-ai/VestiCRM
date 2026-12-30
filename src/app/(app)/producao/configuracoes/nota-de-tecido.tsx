@@ -37,6 +37,8 @@ type Linha = {
   tecido: string;
   cor: string;
   kg: string;
+  /** quantos rolos físicos vieram nesta linha (RN-124) */
+  rolos: string;
   nome: string;
   largura: string;
   rendimento: string;
@@ -113,6 +115,7 @@ export function BotaoDaNotaDeTecido() {
               tecido: i.sugestao.fabricId ?? NOVO,
               cor: i.sugestao.color,
               kg: "",
+              rolos: "1",
               nome: i.sugestao.ficha.name,
               largura: virgula(i.sugestao.ficha.widthM),
               rendimento: virgula(i.sugestao.ficha.yieldMPerKg),
@@ -136,6 +139,7 @@ export function BotaoDaNotaDeTecido() {
     if (!l?.entra) return "";
     if (!l.cor.trim()) return "diga a cor";
     if (!i.emKg && !((numeroBR(l.kg) ?? 0) > 0)) return "informe os quilos";
+    if (!(parseInt(l.rolos, 10) >= 1) || parseInt(l.rolos, 10) > 40) return "diga quantos rolos vieram (de 1 a 40)";
     if (l.tecido === NOVO) {
       if (!l.nome.trim()) return "dê um nome ao tecido";
       if (!((numeroBR(l.largura) ?? 0) > 0)) return "informe a largura";
@@ -176,6 +180,7 @@ export function BotaoDaNotaDeTecido() {
                   : null,
               color: l.cor.trim(),
               kg: i.emKg ? null : numeroBR(l.kg),
+              rolos: parseInt(l.rolos, 10) || 1,
             };
           }),
         }),
@@ -351,6 +356,20 @@ export function BotaoDaNotaDeTecido() {
                                   placeholder="Preto"
                                   className={inputCls + " mt-1"}
                                 />
+                              </label>
+                              <label className="block text-xs font-medium text-gray-600 sm:col-span-2">
+                                Quantos rolos vieram
+                                <input
+                                  aria-label={`Quantos rolos vieram na linha ${i.n}`}
+                                  value={l.rolos}
+                                  onChange={(e) => mudar(i.n, { rolos: e.target.value.replace(/\D/g, "") })}
+                                  inputMode="numeric"
+                                  className={inputCls + " mt-1 sm:max-w-[8rem]"}
+                                />
+                                <span className="block mt-0.5 font-normal text-[11px] text-gray-400">
+                                  A nota só diz os quilos. No corte você conta em rolos, e os quilos são divididos
+                                  por igual entre eles.
+                                </span>
                               </label>
                               {!i.emKg && (
                                 <label className="block text-xs font-medium text-gray-600 sm:col-span-2">

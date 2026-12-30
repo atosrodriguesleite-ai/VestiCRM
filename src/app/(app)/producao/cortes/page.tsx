@@ -144,6 +144,7 @@ export default async function CortesPage() {
     fabricId: r.fabricId,
     arrivedAt: r.arrivedAt.toISOString(),
     lotCode: r.lotCode,
+    weightKg: r.weightKg,
     fabricName: r.fabric.name,
     color: r.color,
     remainingKg: r.remainingKg,

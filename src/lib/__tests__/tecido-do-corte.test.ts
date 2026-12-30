@@ -113,7 +113,7 @@ describe("achados da revisão (RN-123)", () => {
       rolo("r1", "viva", "Vinho", 10, "05", { lotCode: "NF 555841" }),
     ])[0].cores[0];
     expect(deOndeSai(vinho, 12.5)).toBe(
-      "Sai de 2 rolos, do mais antigo para o mais novo: 10,00 kg do NF 555841 + 2,50 kg do NF 556000."
+      "Sai de 2 rolos, nesta ordem: 10,00 kg do NF 555841 + 2,50 kg do NF 556000."
     );
     // cabe num rolo só, não cabe, ou sem número: não diz nada
     expect(deOndeSai(vinho, 10)).toBeNull();

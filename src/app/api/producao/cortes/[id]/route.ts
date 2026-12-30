@@ -43,7 +43,8 @@ const acaoSchema = z.discriminatedUnion("action", [
     action: z.literal("producao"),
     usedKg: z.number().positive().max(10000),
     pieces: z.number().int().nonnegative().max(1000000).optional(),
-    items: z.array(itemProduzidoSchema).max(60).optional(),
+    // modelos × cores do enfesto (RN-124): 12 modelos em 10 cores são 120 linhas
+    items: z.array(itemProduzidoSchema).max(400).optional(),
     wasteKg: z.number().nonnegative().max(10000).optional(),
     /**
      * O que fazer com o que sobrou (destinado − cortado):

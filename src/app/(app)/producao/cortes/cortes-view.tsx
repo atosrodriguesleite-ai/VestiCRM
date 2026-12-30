@@ -23,7 +23,15 @@ import {
 } from "lucide-react";
 import { Card, EmptyState } from "@/components/ui";
 import { extrasTemFaccao } from "@/lib/producao-faccao";
-import { TETO_DE_ROLOS, deOndeSai, kgBR, rolosDoCorte, tecidosComSaldo } from "@/lib/producao/tecido-do-corte";
+import {
+  TETO_DE_ROLOS,
+  deOndeSai,
+  kgBR,
+  kgDosRolos,
+  rolosDoCorte,
+  tecidosComSaldo,
+} from "@/lib/producao/tecido-do-corte";
+import { folhasEmTexto, gradeDoEnfesto, riscoEmTexto } from "@/lib/producao/enfesto-do-corte";
 
 export type ProdSettings = {
   tables: { name: string; lengthM: number }[];
@@ -39,6 +47,8 @@ export type RollOption = {
   arrivedAt: string;
   /** lote/nota do rolo, para dizer de onde o corte sai */
   lotCode?: string | null;
+  /** peso com que o rolo chegou: menos que isso em saldo = já começado */
+  weightKg?: number;
   fabricName: string;
   color: string;
   remainingKg: number;
@@ -101,7 +111,18 @@ export type CorteRow = {
  */
 type LinhaRolo = { rollId: string; kg: string };
 /** Linha do formulário: tecido, cor (a chave do par) e quantos kg vão pro corte. */
-type LinhaTecido = { fabricId: string; chave: string; kg: string };
+type LinhaTecido = {
+  fabricId: string;
+  chave: string;
+  /** a quantidade digitada, na unidade escolhida */
+  kg: string;
+  /** folhas desta cor no enfesto (RN-124) */
+  folhas: string;
+  /** na mesa de corte se conta em rolos; kg segue valendo */
+  unidade: "rolos" | "kg";
+};
+/** um modelo desenhado no risco: nome, tamanho e quantas vezes aparece */
+type LinhaDoRisco = { nome: string; tamanho: string; vezes: string };
 /** o que a calculadora e o enfesto precisam saber de um par tecido × cor */
 type ParTecidoCor = Pick<RollOption, "id" | "fabricName" | "color" | "remainingKg" | "yieldMPerKg" | "widthM">;
 
@@ -237,7 +258,13 @@ export function CortesView({
       )}
 
       {novo && (
-        <NovoCorteModal rolls={rolls} sobras={sobras} settings={settings} onClose={() => setNovo(false)} />
+        <NovoCorteModal
+          rolls={rolls}
+          sobras={sobras}
+          settings={settings}
+          modelosConhecidos={[...new Set(cortes.flatMap((c) => c.items.map((i) => i.name.trim())))].filter(Boolean).slice(0, 80)}
+          onClose={() => setNovo(false)}
+        />
       )}
       {aberto && (
         <CorteModal corte={aberto} settings={settings} faccaoMedia={faccaoMedia} onClose={() => setAberto(null)} />
@@ -252,11 +279,14 @@ function NovoCorteModal({
   rolls,
   sobras,
   settings,
+  modelosConhecidos,
   onClose,
 }: {
   rolls: RollOption[];
   sobras: ScrapOption[];
   settings: ProdSettings;
+  /** nomes de modelo já usados em cortes, para sugerir ao digitar */
+  modelosConhecidos: string[];
   onClose: () => void;
 }) {
   const [sobrasSel, setSobrasSel] = useState<string[]>([]);
@@ -277,30 +307,51 @@ function NovoCorteModal({
       ),
     [tecidos]
   );
-  const linhaNova = (fabricId?: string): LinhaTecido => {
+  const linhaNova = (fabricId?: string, usadas: string[] = []): LinhaTecido => {
     const t = tecidos.find((x) => x.fabricId === fabricId) ?? tecidos[0];
-    return { fabricId: t?.fabricId ?? "", chave: t?.cores[0]?.chave ?? "", kg: "" };
+    // a próxima cor que ainda não está no corte (empilhar a mesma cor duas vezes é raro)
+    const cor = t?.cores.find((c) => !usadas.includes(c.chave)) ?? t?.cores[0];
+    return { fabricId: t?.fabricId ?? "", chave: cor?.chave ?? "", kg: "", folhas: "", unidade: "rolos" };
   };
   const [linhasTecido, setLinhasTecido] = useState<LinhaTecido[]>(() => [linhaNova()]);
   const mudarLinha = (i: number, muda: Partial<LinhaTecido>) =>
     setLinhasTecido((ls) => ls.map((x, k) => (k === i ? { ...x, ...muda } : x)));
+  // RN-124: o risco — os modelos que estão desenhados por cima do enfesto
+  const [modelos, setModelos] = useState<LinhaDoRisco[]>([{ nome: "", tamanho: "", vezes: "1" }]);
+  const mudarModelo = (i: number, muda: Partial<LinhaDoRisco>) =>
+    setModelos((ms) => ms.map((x, k) => (k === i ? { ...x, ...muda } : x)));
   const [mesa, setMesa] = useState(settings.tables[0]?.name ?? "");
   const [mesaM, setMesaM] = useState(
     settings.tables[0] ? String(settings.tables[0].lengthM) : ""
   );
   const [operador, setOperador] = useState(settings.operators[0] ?? "");
-  const [modelo, setModelo] = useState("");
-  const [grade, setGrade] = useState("");
   const [plano, setPlano] = useState("");
   const [obs, setObs] = useState("");
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [calc, setCalc] = useState(false); // calculadora de kg aberta
+  /** o corte nasceu mas as peças não entraram: não deixa criar de novo */
+  const [criadoSemPecas, setCriadoSemPecas] = useState(false);
+  /**
+   * Registrar com peças FECHA o corte, e corte fechado não se apaga: antes de
+   * mandar, a janela mostra o resumo e pede a confirmação (achado da revisão).
+   */
+  const [conferindo, setConferindo] = useState(false);
+  // mexeu em qualquer número: a conferência recomeça
+  useEffect(() => setConferindo(false), [linhasTecido, modelos, sobrasSel]);
 
-  const mesaNum = parseFloat(mesaM.replace(",", "."));
-  // enfesto ao vivo: soma os metros de cada rolo pelo rendimento do tecido
-  const rolosValidos = linhasTecido
-    .map((l) => ({ roll: pares.find((r) => r.id === l.chave), kg: parseFloat(l.kg.replace(",", ".")) }))
+  const num = (v: string) => parseFloat(v.replace(",", "."));
+  const mesaNum = num(mesaM);
+  // cada linha: a cor do estoque, os quilos (digitados, ou os dos rolos) e as folhas
+  const linhas = linhasTecido.map((l) => {
+    const t = tecidos.find((x) => x.fabricId === l.fabricId);
+    const cor = t?.cores.find((c) => c.chave === l.chave);
+    const qtd = num(l.kg);
+    const kg = !cor || !(qtd > 0) ? NaN : l.unidade === "rolos" ? (kgDosRolos(cor, qtd) ?? NaN) : qtd;
+    return { l, t, cor, qtd, kg, folhas: parseInt(l.folhas, 10) || 0, par: pares.find((p) => p.id === l.chave) };
+  });
+  const rolosValidos = linhas
+    .map((x) => ({ roll: x.par, kg: x.kg }))
     .filter((x): x is { roll: ParTecidoCor; kg: number } => Boolean(x.roll) && x.kg > 0);
   const sobrasEscolhidas = sobras.filter((x) => sobrasSel.includes(x.id));
   const kgTotal =
@@ -309,19 +360,53 @@ function NovoCorteModal({
   const metros =
     rolosValidos.reduce((a, x) => a + x.kg * x.roll.yieldMPerKg, 0) +
     sobrasEscolhidas.reduce((a, x) => a + (x.estimatedM ?? 0), 0);
-  const folhas = metros > 0 && mesaNum > 0 ? Math.floor(metros / mesaNum) : 0;
+  const folhasPelaMesa = metros > 0 && mesaNum > 0 ? Math.floor(metros / mesaNum) : 0;
+
+  // a grade do enfesto: folhas de cada cor × vezes de cada modelo no risco
+  const grade = gradeDoEnfesto(
+    linhas.filter((x) => x.cor).map((x) => ({ color: x.cor!.color, folhas: x.folhas })),
+    modelos.map((m) => ({ name: m.nome, size: m.tamanho, vezes: parseInt(m.vezes, 10) || 0 }))
+  );
+  const temRisco = grade.modelos.length > 0;
+
+  /** o que falta para registrar — dito antes de mandar qualquer coisa */
+  function faltando(): string | null {
+    // a mesma cor do mesmo tecido em duas linhas: em rolos, cada linha
+    // contaria a partir do PRIMEIRO rolo e o corte baixaria tecido a menos
+    // (achado da revisão) — junta-se numa linha só
+    const vistas = new Set<string>();
+    for (const x of linhas) {
+      if (!x.cor || !(x.qtd > 0 || x.folhas > 0)) continue;
+      if (vistas.has(x.cor.chave))
+        return `${x.t?.fabricName ?? ""} — ${x.cor.color} aparece em duas linhas. Junte numa só, somando as folhas e o tecido.`;
+      vistas.add(x.cor.chave);
+    }
+    for (const x of linhas) {
+      if (!x.cor) continue;
+      const nome = `${x.t?.fabricName ?? ""} — ${x.cor.color}`;
+      if (x.qtd > 0 && x.l.unidade === "rolos" && !(x.kg > 0))
+        return `${nome}: há ${x.cor.rolos.length} ${x.cor.rolos.length === 1 ? "rolo" : "rolos"} em estoque e o corte pede ${x.l.kg}.`;
+      if (temRisco && x.folhas > 0 && !(x.kg > 0)) return `${nome}: diga quanto tecido foi usado (rolos ou kg).`;
+      if (temRisco && x.kg > 0 && x.folhas === 0) return `${nome}: diga quantas folhas desta cor foram empilhadas.`;
+    }
+    if (temRisco && grade.folhas === 0) return "Diga quantas folhas de cada cor foram empilhadas.";
+    if (grade.itens.length > 400)
+      return `Este corte daria ${grade.itens.length} linhas de modelo × cor, e o limite é 400. Divida em dois cortes.`;
+    return null;
+  }
 
   async function salvar() {
     if (rolosValidos.length === 0 && sobrasEscolhidas.length === 0) return;
-    // os quilos de cada cor são repartidos nos rolos dela, do mais antigo
-    // para o mais novo — a porta do corte segue recebendo rolo a rolo
+    const falta = faltando();
+    if (falta) {
+      setErro(falta);
+      return;
+    }
+    // os quilos de cada cor são repartidos nos rolos dela (o já começado
+    // primeiro, depois o mais antigo) — a porta do corte segue recebendo rolo a rolo
     const repartido = rolosDoCorte(
       tecidos,
-      linhasTecido.map((l) => ({
-        fabricId: l.fabricId,
-        color: pares.find((p) => p.id === l.chave)?.color ?? "",
-        kg: parseFloat(l.kg.replace(",", ".")),
-      }))
+      linhas.map((x) => ({ fabricId: x.l.fabricId, color: x.cor?.color ?? "", kg: x.kg }))
     );
     if (!repartido.ok) {
       setErro(repartido.frase);
@@ -333,8 +418,16 @@ function NovoCorteModal({
       );
       return;
     }
+    // com peças o corte FECHA: primeiro toque confere, o segundo registra
+    if (grade.pecas > 0 && !conferindo) {
+      setErro("");
+      setConferindo(true);
+      return;
+    }
     setSalvando(true);
     setErro("");
+    const nomes = [...new Set(grade.modelos.map((m) => m.name))].join(" + ");
+    const folhasDitas = folhasEmTexto(grade);
     const res = await fetch("/api/producao/cortes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -344,39 +437,66 @@ function NovoCorteModal({
         tableName: mesa || null,
         tableLengthM: mesaNum > 0 ? mesaNum : null,
         operator: operador || null,
-        productName: modelo || null,
-        gradeInfo: grade || null,
+        productName: nomes ? nomes.slice(0, 120) : null,
+        gradeInfo: temRisco ? riscoEmTexto(grade) : null,
         planName: plano || null,
-        notes: obs || null,
+        notes: [folhasDitas && `Folhas: ${folhasDitas}`, obs].filter(Boolean).join("\n").slice(0, 1000) || null,
       }),
     });
-    setSalvando(false);
-    if (res.ok) {
-      onClose();
-      router.refresh();
-    } else {
+    if (!res.ok) {
+      setSalvando(false);
       const d = await res.json().catch(() => ({}));
       setErro(d.error ?? "Não foi possível criar o corte.");
       // faltou saldo: alguém cortou no meio. Os saldos da janela são os da
       // abertura da página — sem recarregar, a nova tentativa pediria do
       // mesmo rolo de novo (achado da revisão)
       if (res.status === 409) router.refresh();
+      return;
     }
+    const corte = (await res.json().catch(() => ({}))) as { id?: string; code?: number; plannedKg?: number };
+    // RN-124: o corte é registrado DEPOIS de cortar — as peças já são
+    // conhecidas (folhas × vezes) e entram na costura na mesma hora, pela
+    // porta de sempre da produção do corte
+    if (grade.pecas > 0 && corte.id) {
+      const pecas = await fetch(`/api/producao/cortes/${corte.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "producao",
+          usedKg: corte.plannedKg,
+          items: grade.itens.map((i) => ({ name: i.name, size: i.size, color: i.color, pieces: i.pieces })),
+          destinoSobra: "CORTAR_DEPOIS",
+        }),
+      }).catch(() => null);
+      if (!pecas?.ok) {
+        const d = pecas ? await pecas.json().catch(() => ({})) : {};
+        setSalvando(false);
+        setCriadoSemPecas(true);
+        setErro(
+          `O corte #${String(corte.code ?? "").padStart(6, "0")} foi criado e o tecido foi baixado, mas as peças NÃO foram registradas${d.error ? ` (${d.error})` : ""}. Feche esta janela, abra o corte na lista e registre a produção por lá — não crie o corte de novo.`
+        );
+        router.refresh();
+        return;
+      }
+    }
+    setSalvando(false);
+    onClose();
+    router.refresh();
   }
 
   return (
     <Modal titulo="Novo corte" onClose={onClose}>
-      <div className="space-y-3">
+      <div className="space-y-4">
+        {/* 1 · o enfesto: as cores empilhadas */}
         <div>
-          <p className="block text-xs font-medium text-gray-600 mb-1">
-            Tecido e cor do corte (cores enfestadas juntas)
+          <p className="text-xs font-semibold text-gray-700">1 · Cores empilhadas no enfesto</p>
+          <p className="text-[11px] text-gray-400 mb-1.5">
+            Para cada cor: quantas folhas e quanto tecido saiu (em rolos ou em kg).
           </p>
-          <div className="space-y-2">
-            {linhasTecido.map((l, i) => {
-              const t = tecidos.find((x) => x.fabricId === l.fabricId);
-              const cor = t?.cores.find((c) => c.chave === l.chave);
-              return (
-                <div key={i} className="space-y-1">
+          <div className="space-y-2.5">
+            {linhas.map(({ l, t, cor, kg, qtd }, i) => (
+              <div key={i} className="rounded-xl border border-gray-100 p-2.5 space-y-1.5">
+                <div className="grid grid-cols-[1fr_1fr_20px] gap-1.5 items-center">
                   <select
                     aria-label="Tecido"
                     value={l.fabricId}
@@ -392,62 +512,101 @@ function NovoCorteModal({
                       </option>
                     ))}
                   </select>
-                  <div className="grid grid-cols-[1fr_72px_auto_20px] gap-1.5 items-center">
-                    <select
-                      aria-label="Cor"
-                      value={l.chave}
-                      onChange={(e) => mudarLinha(i, { chave: e.target.value, kg: "" })}
-                      className={inputCls}
-                    >
-                      {(t?.cores ?? []).map((c) => (
-                        <option key={c.chave} value={c.chave}>
-                          {c.color}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      aria-label="Quilos"
-                      value={l.kg}
-                      onChange={(e) => mudarLinha(i, { kg: e.target.value })}
-                      inputMode="decimal"
-                      placeholder="kg"
-                      className={inputCls}
-                    />
-                    <button
-                      onClick={() => {
-                        // o número exato (até o grama): arredondar para cima pediria mais do que há
-                        if (cor) mudarLinha(i, { kg: String(cor.remainingKg).replace(".", ",") });
-                      }}
-                      className="text-[11px] text-brand-600 font-medium underline underline-offset-2 whitespace-nowrap px-0.5"
-                      title="Destinar a este corte tudo o que há desta cor"
-                    >
-                      tudo
-                    </button>
-                    <button
-                      onClick={() => setLinhasTecido(linhasTecido.filter((_, k) => k !== i))}
-                      disabled={linhasTecido.length === 1}
-                      className="text-gray-300 hover:text-rose-500 disabled:opacity-30"
-                      title="Remover esta cor"
-                    >
-                      <X className="size-4 mx-auto" />
-                    </button>
-                  </div>
-                  {cor && (
-                    <p className="text-[11px] text-gray-400">{kgBR(cor.remainingKg)} kg em estoque</p>
-                  )}
-                  {cor && deOndeSai(cor, parseFloat(l.kg.replace(",", "."))) && (
-                    <p className="text-[11px] text-amber-700">
-                      {deOndeSai(cor, parseFloat(l.kg.replace(",", ".")))}
-                    </p>
-                  )}
+                  <select
+                    aria-label="Cor"
+                    value={l.chave}
+                    onChange={(e) => mudarLinha(i, { chave: e.target.value, kg: "" })}
+                    className={inputCls}
+                  >
+                    {(t?.cores ?? []).map((c) => (
+                      <option key={c.chave} value={c.chave}>
+                        {c.color}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() => setLinhasTecido(linhasTecido.filter((_, k) => k !== i))}
+                    disabled={linhasTecido.length === 1}
+                    className="text-gray-300 hover:text-rose-500 disabled:opacity-30"
+                    title="Remover esta cor"
+                  >
+                    <X className="size-4 mx-auto" />
+                  </button>
                 </div>
-              );
-            })}
+                <div className="grid grid-cols-[1fr_1fr_auto_auto] gap-1.5 items-center">
+                  <label className="relative block">
+                    <input
+                      aria-label="Folhas"
+                      value={l.folhas}
+                      onChange={(e) => mudarLinha(i, { folhas: e.target.value.replace(/\D/g, "") })}
+                      inputMode="numeric"
+                      placeholder="0"
+                      className={inputCls + " pr-14"}
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">folhas</span>
+                  </label>
+                  <input
+                    aria-label="Quantidade"
+                    value={l.kg}
+                    onChange={(e) => mudarLinha(i, { kg: e.target.value })}
+                    inputMode="decimal"
+                    placeholder={l.unidade === "rolos" ? "quantos rolos" : "kg"}
+                    className={inputCls}
+                  />
+                  <select
+                    aria-label="Unidade"
+                    value={l.unidade}
+                    onChange={(e) => mudarLinha(i, { unidade: e.target.value as "rolos" | "kg", kg: "" })}
+                    className={inputCls + " !w-auto !px-2"}
+                  >
+                    <option value="rolos">rolos</option>
+                    <option value="kg">kg</option>
+                  </select>
+                  <button
+                    onClick={() => {
+                      if (!cor) return;
+                      // o número exato (até o grama): arredondar para cima pediria mais do que há
+                      mudarLinha(i, {
+                        kg: l.unidade === "rolos" ? String(cor.rolos.length) : String(cor.remainingKg).replace(".", ","),
+                      });
+                    }}
+                    className="text-[11px] text-brand-600 font-medium underline underline-offset-2 whitespace-nowrap px-0.5"
+                    title="Destinar a este corte tudo o que há desta cor"
+                  >
+                    tudo
+                  </button>
+                </div>
+                {cor && (
+                  <p className="text-[11px] text-gray-400">
+                    Em estoque: {cor.rolos.length} {cor.rolos.length === 1 ? "rolo" : "rolos"}
+                    {cor.comecados > 0 && ` (${cor.comecados} já começado${cor.comecados === 1 ? "" : "s"})`} ·{" "}
+                    {kgBR(cor.remainingKg)} kg
+                    {l.unidade === "rolos" && kg > 0 && (
+                      <span className="text-gray-600"> · este corte baixa {kgBR(kg)} kg</span>
+                    )}
+                  </p>
+                )}
+                {cor && l.unidade === "rolos" && qtd > 0 && !(kg > 0) && (
+                  <p className="text-[11px] text-rose-600">
+                    Só há {cor.rolos.length} {cor.rolos.length === 1 ? "rolo" : "rolos"} desta cor.
+                  </p>
+                )}
+                {cor && l.unidade === "kg" && deOndeSai(cor, qtd) && (
+                  <p className="text-[11px] text-amber-700">{deOndeSai(cor, qtd)}</p>
+                )}
+              </div>
+            ))}
           </div>
           <div className="mt-1.5 flex items-center gap-3 flex-wrap">
             <button
               onClick={() =>
-                setLinhasTecido([...linhasTecido, linhaNova(linhasTecido[linhasTecido.length - 1]?.fabricId)])
+                setLinhasTecido([
+                  ...linhasTecido,
+                  linhaNova(
+                    linhasTecido[linhasTecido.length - 1]?.fabricId,
+                    linhasTecido.map((x) => x.chave)
+                  ),
+                ])
               }
               className="text-xs text-brand-600 font-medium underline underline-offset-2"
             >
@@ -472,7 +631,7 @@ function NovoCorteModal({
                 setLinhasTecido((ls) =>
                   ls.map((x, i) =>
                     kgPorLinha[i] != null
-                      ? { ...x, kg: kgPorLinha[i]!.toFixed(2).replace(".", ",") }
+                      ? { ...x, unidade: "kg" as const, kg: kgPorLinha[i]!.toFixed(2).replace(".", ",") }
                       : x
                   )
                 );
@@ -489,14 +648,15 @@ function NovoCorteModal({
           )}
           {sobras.length > 0 && (
             <div className="mt-2 rounded-xl border border-emerald-100 bg-emerald-50/40 p-2.5">
-              <p className="text-[11px] font-bold text-emerald-800 mb-1">
+              <p className="text-[11px] font-semibold text-emerald-800 mb-1.5">
                 ♻️ Reaproveitar sobra (entra inteira, custo herdado do rolo)
               </p>
               <div className="space-y-1 max-h-32 overflow-y-auto thin-scroll">
                 {sobras.map((sb) => (
-                  <label key={sb.id} className="flex items-center gap-2 text-xs text-emerald-900">
+                  <label key={sb.id} className="flex items-center gap-2 text-xs text-gray-700">
                     <input
                       type="checkbox"
+                      className="accent-emerald-600"
                       checked={sobrasSel.includes(sb.id)}
                       onChange={(e) =>
                         setSobrasSel(
@@ -518,6 +678,130 @@ function NovoCorteModal({
             </div>
           )}
         </div>
+
+        {/* 2 · o risco: os modelos cortados por cima */}
+        <div>
+          <p className="text-xs font-semibold text-gray-700">2 · Modelos do risco</p>
+          <p className="text-[11px] text-gray-400 mb-1.5">
+            O que está desenhado em cima do enfesto. Se o mesmo modelo aparece duas vezes no risco, ponha 2.
+          </p>
+          <div className="grid grid-cols-[1fr_64px_64px_20px] gap-1.5 text-[11px] text-gray-400 mb-0.5">
+            <span>Modelo</span>
+            <span className="text-center">Tamanho</span>
+            <span className="text-center">Vezes</span>
+            <span />
+          </div>
+          <div className="space-y-1.5">
+            {modelos.map((m, i) => (
+              <div key={i} className="grid grid-cols-[1fr_64px_64px_20px] gap-1.5 items-center">
+                <input
+                  aria-label="Modelo"
+                  value={m.nome}
+                  onChange={(e) => mudarModelo(i, { nome: e.target.value })}
+                  list="modelos-do-risco"
+                  placeholder="Baby Look"
+                  maxLength={120}
+                  className={inputCls}
+                />
+                <input
+                  aria-label="Tamanho"
+                  value={m.tamanho}
+                  onChange={(e) => mudarModelo(i, { tamanho: e.target.value })}
+                  placeholder="P"
+                  maxLength={30}
+                  className={inputCls + " !px-2 text-center"}
+                />
+                <label className="relative block">
+                  <input
+                    aria-label="Vezes no risco"
+                    value={m.vezes}
+                    onChange={(e) => mudarModelo(i, { vezes: e.target.value.replace(/\D/g, "") })}
+                    inputMode="numeric"
+                    className={inputCls + " !pl-2 !pr-5 text-center"}
+                  />
+                  <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">×</span>
+                </label>
+                <button
+                  onClick={() => setModelos(modelos.filter((_, k) => k !== i))}
+                  disabled={modelos.length === 1}
+                  className="text-gray-300 hover:text-rose-500 disabled:opacity-30"
+                  title="Remover este modelo"
+                >
+                  <X className="size-4 mx-auto" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <datalist id="modelos-do-risco">
+            {modelosConhecidos.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+          <button
+            onClick={() => {
+              const ultimo = modelos[modelos.length - 1];
+              // o modelo seguinte costuma ser o mesmo em outro tamanho
+              setModelos([...modelos, { nome: ultimo?.nome ?? "", tamanho: "", vezes: "1" }]);
+            }}
+            className="mt-1.5 text-xs text-brand-600 font-medium underline underline-offset-2"
+          >
+            + outro modelo no risco
+          </button>
+        </div>
+
+        {/* 3 · o que sai: folhas × vezes */}
+        {grade.pecas > 0 && (
+          <div className="rounded-xl bg-brand-50 border border-brand-100 p-3">
+            <p className="text-xs font-semibold text-brand-800">
+              3 · O que sai deste corte: {grade.pecas.toLocaleString("pt-BR")} peças
+            </p>
+            <p className="text-[11px] text-brand-700/80 mb-2">
+              {grade.folhas} {grade.folhas === 1 ? "folha" : "folhas"} × {grade.pecasPorFolha}{" "}
+              {grade.pecasPorFolha === 1 ? "peça" : "peças"} por folha. Vão direto para a costura.
+            </p>
+            <div className="overflow-x-auto thin-scroll">
+              <table className="w-full text-xs tabular-nums" aria-label="Peças por modelo e cor">
+                <thead>
+                  <tr className="text-brand-700/70">
+                    <th className="text-left font-medium pr-2 pb-1">Modelo</th>
+                    {grade.cores.map((c) => (
+                      <th key={c.color} className="text-right font-medium px-1.5 pb-1 whitespace-nowrap">
+                        {c.color}
+                      </th>
+                    ))}
+                    <th className="text-right font-semibold pl-2 pb-1">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {grade.modelos.map((m) => (
+                    <tr key={`${m.name}|${m.size}`} className="border-t border-brand-100">
+                      <td className="text-left pr-2 py-1 text-brand-900 whitespace-nowrap">
+                        {m.name}
+                        {m.size && <b> {m.size}</b>}
+                        {m.vezes > 1 && <span className="text-brand-700/60"> ×{m.vezes}</span>}
+                      </td>
+                      {grade.cores.map((c) => (
+                        <td key={c.color} className="text-right px-1.5 py-1 text-brand-900">
+                          {c.folhas * m.vezes}
+                        </td>
+                      ))}
+                      <td className="text-right pl-2 py-1 font-semibold text-brand-900">{m.pecas}</td>
+                    </tr>
+                  ))}
+                  <tr className="border-t border-brand-200 font-semibold text-brand-900">
+                    <td className="text-left pr-2 pt-1">Total</td>
+                    {grade.cores.map((c) => (
+                      <td key={c.color} className="text-right px-1.5 pt-1">
+                        {c.pecas}
+                      </td>
+                    ))}
+                    <td className="text-right pl-2 pt-1">{grade.pecas}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <label className="block text-xs font-medium text-gray-600">
@@ -565,34 +849,16 @@ function NovoCorteModal({
             />
           </label>
           <label className="block text-xs font-medium text-gray-600">
-            Modelo produzido
+            Plano de corte
             <input
-              value={modelo}
-              onChange={(e) => setModelo(e.target.value)}
-              placeholder="Baby Look"
-              className={inputCls + " mt-1"}
-            />
-          </label>
-          <label className="block text-xs font-medium text-gray-600">
-            Grade
-            <input
-              value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-              placeholder="P2 M2 G2 GG1"
+              value={plano}
+              onChange={(e) => setPlano(e.target.value)}
+              placeholder="opcional"
               className={inputCls + " mt-1"}
             />
           </label>
         </div>
 
-        <label className="block text-xs font-medium text-gray-600">
-          Plano de corte
-          <input
-            value={plano}
-            onChange={(e) => setPlano(e.target.value)}
-            placeholder="Encaixe padrão 6 folhas"
-            className={inputCls + " mt-1"}
-          />
-        </label>
         <label className="block text-xs font-medium text-gray-600">
           Observações
           <textarea
@@ -604,27 +870,58 @@ function NovoCorteModal({
         </label>
 
         {kgTotal > 0 && (
-          <div className="rounded-xl bg-brand-50 border border-brand-100 p-3 text-sm text-brand-800">
-            <b>{fmtKg(kgTotal)}</b> em {rolosValidos.length} {rolosValidos.length === 1 ? "cor" : "cores"} ={" "}
-            <b>{fmtM(metros)}</b>
+          <div className="rounded-xl bg-gray-50 border border-gray-100 p-3 text-xs text-gray-600">
+            Tecido deste corte: <b>{fmtKg(kgTotal)}</b> em {rolosValidos.length}{" "}
+            {rolosValidos.length === 1 ? "cor" : "cores"} = <b>{fmtM(metros)}</b>
             {mesaNum > 0 && (
               <>
-                {" "}→ mesa de {mesaNum.toLocaleString("pt-BR")} m ={" "}
-                <b>{folhas} folha{folhas === 1 ? "" : "s"} completa{folhas === 1 ? "" : "s"}</b>
+                {" "}→ na mesa de {mesaNum.toLocaleString("pt-BR")} m daria{" "}
+                <b>
+                  {folhasPelaMesa} folha{folhasPelaMesa === 1 ? "" : "s"}
+                </b>
+                {grade.folhas > 0 && ` (você informou ${grade.folhas})`}
               </>
             )}
           </div>
         )}
-        {erro && <p className="text-sm text-rose-600 bg-rose-50 rounded-lg px-3 py-2">{erro}</p>}
+        {erro && <p role="alert" className="text-sm text-rose-600 bg-rose-50 rounded-lg px-3 py-2">{erro}</p>}
+
+        {conferindo && grade.pecas > 0 && (
+          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+            <p className="font-semibold">Confira antes de registrar</p>
+            <p>
+              <b>{grade.pecas.toLocaleString("pt-BR")} peças</b> vão para a costura e{" "}
+              <b>{fmtKg(kgTotal)}</b> de tecido saem do estoque:{" "}
+              {linhas
+                .filter((x) => x.cor && x.kg > 0)
+                .map((x) => `${x.cor!.color} ${kgBR(x.kg)} kg`)
+                .join(" · ")}
+              .
+            </p>
+            <p>Depois de registrado o corte fica fechado e não dá para apagar. Está certo?</p>
+            <button onClick={() => setConferindo(false)} className="underline font-medium">
+              Voltar e corrigir
+            </button>
+          </div>
+        )}
 
         <button
           onClick={salvar}
-          disabled={salvando || (rolosValidos.length === 0 && sobrasEscolhidas.length === 0)}
+          disabled={salvando || criadoSemPecas || (rolosValidos.length === 0 && sobrasEscolhidas.length === 0)}
           className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-4 py-3 transition disabled:opacity-50"
         >
           {salvando ? <Loader2 className="size-4 animate-spin" /> : <Scissors className="size-4" />}
-          Criar corte
+          {grade.pecas > 0
+            ? conferindo
+              ? "Está certo, registrar"
+              : `Registrar corte · ${grade.pecas.toLocaleString("pt-BR")} peças para a costura`
+            : "Criar corte"}
         </button>
+        {grade.pecas === 0 && (
+          <p className="text-[11px] text-gray-400 text-center">
+            Sem modelos e folhas, o corte fica aberto e as peças são registradas depois.
+          </p>
+        )}
       </div>
     </Modal>
   );

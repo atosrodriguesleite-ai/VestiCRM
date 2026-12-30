@@ -4618,6 +4618,83 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   (`scripts/e2e-tecido-do-corte.ts`, 26 conferências) e guardado em
   `tecido-do-corte.test.ts` (a regra) e `novo-corte-tecido-e-cor.test.tsx`
   (a janela).
+  **RN-124 · O NOVO CORTE É O ENFESTO COMO ELE É NA MESA: FOLHAS POR COR,
+  MODELOS DO RISCO, PEÇAS = FOLHAS × VEZES, E O TECIDO CONTADO EM ROLOS**
+  (`lib/producao/enfesto-do-corte.ts` pura, `kgDosRolos`/`partesIguais` em
+  `lib/producao/tecido-do-corte.ts`, `lib/producao/dividir-rolo.ts`, rota
+  `/api/producao/rolos/[id]/dividir`, janela "Novo corte" em
+  `producao/cortes/cortes-view.tsx`, campo "Quantos rolos vieram" na nota,
+  30/12/2026): relato do dono com o print — *"essa grade não está
+  inteligente; imagina um enfesto: empilho várias cores em folhas e corto
+  um modelo, um tamanho e uma categoria — baby look P, baby look GG, alça M
+  —, às vezes duas ou três vezes o mesmo modelo no mesmo plano; ex.: preto
+  7, vermelho 5"* e *"geralmente corto o rolo e não peso: tecido vermelho
+  30 kg, eu substituo por 2 rolos, é a métrica que tenho na mesa"*. A
+  janela pedia rolo + kg e uma "grade" de texto livre ("P2 M2 G2 GG1").
+  Decidido com ele, em quatro respostas: a conta das peças é **folhas da
+  cor × vezes que o modelo aparece no risco**; **quantos rolos vieram é
+  dito ao lançar a nota**; **às vezes sobra e volta** (um rolo e meio); e o
+  corte é registrado **depois de cortar**. Seis réguas: (1) **a janela tem
+  três blocos** — as CORES empilhadas (tecido, cor, folhas e o tecido
+  usado), os MODELOS do risco (modelo, tamanho e quantas vezes aparece) e
+  O QUE SAI (a grade modelo × cor com os totais, calculada na hora por
+  `gradeDoEnfesto`, a MESMA função dos testes: o mesmo modelo e tamanho em
+  duas linhas soma as vezes, a mesma cor em duas linhas soma as folhas, e
+  linha pela metade não vira peça); (2) **o tecido se conta em ROLOS ou em
+  kg, por cor** (a janela abre em rolos): N rolos viram os quilos deles
+  pela MESMA fila da repartição (`kgDosRolos` — os rolos inteiros dão tudo
+  o que têm e a fração é do rolo seguinte: "1,5" acaba um e deixa o outro
+  pela metade), a linha diz quantos rolos há, quantos já começados e
+  quantos quilos o corte baixa, e pedir mais rolos do que há não sai da
+  tela; (3) **o rolo JÁ COMEÇADO sai primeiro** (`jaComecado`: resta menos
+  do que chegou), depois o mais antigo — é o rolo aberto na prateleira, e
+  "1 rolo" passa a ser o que resta dele (muda a ordem da RN-123, que era só
+  a idade); (4) **a nota diz quantos rolos vieram** (`EscolhaDaLinha.rolos`,
+  1 a 40, nasce 1): a nota só traz os quilos, e eles são divididos por
+  igual em N rolos do sistema (`partesIguais`, em gramas, o último leva a
+  sobra, a soma fecha com a nota), todos com o valor do quilo, o lote e a
+  nota de origem — desfazer a nota os apaga juntos; (5) **o rolo já lançado
+  se DIVIDE** em Configurações (ícone na linha do rolo, `dividirRolo`):
+  troca o rolo por N iguais, só o que nunca entrou em corte, com o rolo
+  travado e recortado pela loja (RN-013); (6) **registrar é um toque**: com
+  risco e folhas, o botão vira "Registrar corte · N peças para a costura" —
+  o corte nasce pela porta de sempre e as peças entram pela ação de
+  produção de sempre (`action: "producao"` com os quilos inteiros: o corte
+  FECHA e cada modelo × cor vira uma linha da Costura), sem regra nova no
+  servidor; o nome do modelo e a grade do cartão saem do risco
+  (`riscoEmTexto`) e as folhas vão nas observações (`folhasEmTexto`). **Sem
+  risco, tudo fica como antes**: "Criar corte", o corte fica aberto e as
+  peças se registram depois, pelo cartão. **O que a janela não deixa**: com
+  risco, cor com tecido e sem folhas (ou com folhas e sem tecido) não
+  registra, e a frase diz qual; e se o corte nasceu mas as peças não
+  entraram, a janela diz o número do corte, manda registrar pelo cartão e
+  **trava o botão** (criar de novo baixaria o tecido duas vezes). **Quatro
+  achados da revisão**: registrar com peças FECHA o corte, e corte fechado
+  não se apaga — por isso o primeiro toque só **CONFERE** (resumo com as
+  peças e os quilos de cada cor, "não dá para apagar") e o segundo
+  registra; mexer em qualquer número desfaz a conferência; **a mesma cor do
+  mesmo tecido em duas linhas é recusada** (em rolos cada linha contava a
+  partir do primeiro rolo e o corte baixava tecido a menos); **a porta do
+  corte baixa o rolo COM CONDIÇÃO** (`updateMany` só se o saldo ainda
+  cobre; senão 409 "o estoque mudou") — a repartição faz todo corte da
+  mesma cor mirar o mesmo rolo, e dois ao mesmo tempo o deixavam negativo;
+  e **os quilos da nota não são arredondados** (um rolo grava o número
+  exato, até 4 casas; em vários, o último leva o que falta). **Limites
+  ditos**: corte registrado com peças não tem desfazer (errou, o conserto é
+  na Costura e no rolo, à mão); os rolos da mesma linha da nota são tratados como IGUAIS (o
+  sistema não sabe o peso de cada rolo físico — "2 rolos" baixa os quilos
+  de dois rolos do sistema, que são a média); "meio rolo" é metade do que
+  o rolo tem, no olho; o corte e as peças são DUAS chamadas (a segunda pode
+  falhar e a tela diz); o custo por cor segue pedindo o peso da peça — sem
+  ele vale o rateio global, como antes; o modelo é texto (o mesmo nome
+  escrito diferente vira outra linha na Costura; a janela sugere os nomes
+  já usados); o campo "folhas completas pela mesa" é só conferência, não
+  trava nada; a porta de produção passou a aceitar 400 linhas (eram 60); e
+  a janela foi olhada no navegador em tamanho de celular e de computador
+  contra o build local, não num celular de verdade. Provado pelas rotas de
+  verdade contra o Postgres local (`scripts/e2e-enfesto-do-corte.ts`, 29
+  conferências) e guardado em `enfesto-do-corte.test.ts` (a conta e os
+  rolos) e `novo-corte-tecido-e-cor.test.tsx` (a janela em jsdom).
 - **Produtos · RN-056 · Reajuste de preço em lote por CATEGORIA**
   (`lib/reajuste-preco.ts`, botão "Reajustar preço" na tela Produtos,
   15/09/2026): pedido do dono — a cliente queria mudar o preço de uma

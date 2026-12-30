@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Pencil, Plus, Shirt, Trash2, X } from "lucide-react";
+import { Loader2, Pencil, Plus, Shirt, Split, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui";
 import { BotaoDaNotaDeTecido, NotasLancadas, type NotaLancada } from "./nota-de-tecido";
 import { BotaoDeJuntarTecidos } from "./juntar-tecidos";
@@ -423,6 +423,33 @@ function RoloLinha({
 
   const num = (v: string) => parseFloat(v.replace(",", ".")) || 0;
   const usado = Math.round((rl.weightKg - rl.remainingKg) * 100) / 100;
+  // RN-124: a nota grava os quilos da cor num rolo só; na prateleira são vários
+  const [dividindo, setDividindo] = useState(false);
+  const [partes, setPartes] = useState("2");
+  const intacto = Math.abs(rl.weightKg - rl.remainingKg) < 0.0005;
+
+  async function dividir() {
+    const n = parseInt(partes, 10);
+    if (!(n >= 2)) {
+      setErro("Diga em quantos rolos dividir (2 ou mais).");
+      return;
+    }
+    setSalvando(true);
+    setErro("");
+    const res = await fetch(`/api/producao/rolos/${rl.id}/dividir`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ partes: n }),
+    }).catch(() => null);
+    setSalvando(false);
+    if (res?.ok) {
+      setDividindo(false);
+      router.refresh();
+    } else {
+      const d = res ? await res.json().catch(() => ({})) : {};
+      setErro(d.error ?? "Não foi possível dividir o rolo.");
+    }
+  }
 
   async function salvar() {
     setSalvando(true);
@@ -469,6 +496,29 @@ function RoloLinha({
           {rl.weightKg.toLocaleString("pt-BR")} kg comprados · R${" "}
           {rl.pricePerKg.toFixed(2).replace(".", ",")}/kg
           {erro && <span className="block text-rose-600 mt-0.5">{erro}</span>}
+          {dividindo && (
+            <span className="mt-1 flex items-center gap-1.5 flex-wrap">
+              Este lançamento são
+              <input
+                aria-label={`Em quantos rolos dividir o ${rl.color}`}
+                value={partes}
+                onChange={(e) => setPartes(e.target.value.replace(/\D/g, ""))}
+                inputMode="numeric"
+                className="w-12 rounded-lg border border-gray-200 px-1.5 py-1 text-center text-xs"
+              />
+              rolos iguais
+              <button
+                onClick={dividir}
+                disabled={salvando}
+                className="rounded-lg bg-brand-600 text-white px-2 py-1 font-medium disabled:opacity-50"
+              >
+                Dividir
+              </button>
+              <button onClick={() => setDividindo(false)} className="text-gray-400 underline">
+                cancelar
+              </button>
+            </span>
+          )}
         </span>
         <span className="flex items-center gap-1.5 shrink-0">
           <span
@@ -480,6 +530,19 @@ function RoloLinha({
           >
             {rl.remainingKg.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kg restam
           </span>
+          {intacto && !dividindo && (
+            <button
+              onClick={() => {
+                setErro("");
+                setDividindo(true);
+              }}
+              className="text-gray-300 hover:text-brand-600 p-1 md:opacity-0 md:group-hover:opacity-100 transition"
+              title="Este lançamento são vários rolos: dividir"
+              aria-label={`Dividir o ${rl.color} em rolos`}
+            >
+              <Split className="size-3.5" />
+            </button>
+          )}
           <button
             onClick={() => {
               setErro("");
