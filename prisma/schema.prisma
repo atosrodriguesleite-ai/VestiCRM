@@ -2786,10 +2786,51 @@ model Fabric {
   active      Boolean  @default(true)
   createdAt   DateTime @default(now())
 
-  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   rolls   FabricRoll[]
+  aliases FabricAlias[]
 
   @@index([companyId])
+}
+
+/// Nota fiscal de compra de tecido já lançada no estoque de tecidos (RN-122).
+/// A chave de acesso é única por loja: a mesma nota nunca entra duas vezes.
+model FabricInvoice {
+  id           String    @id @default(cuid())
+  companyId    String
+  chave        String // chave de acesso (44 dígitos)
+  numero       String
+  serie        String?
+  supplierName String
+  supplierCnpj String
+  issuedAt     DateTime?
+  total        Float     @default(0)
+  createdBy    String? // nome de quem lançou
+  createdAt    DateTime  @default(now())
+
+  rolls FabricRoll[]
+
+  @@unique([companyId, chave])
+  @@index([companyId, createdAt])
+}
+
+/// A "memória" do nome do tecido na nota (RN-122): o código do produto DO
+/// FORNECEDOR aponta para o tecido e a cor daqui. Aprendida no primeiro
+/// lançamento, usada sozinha nos seguintes.
+model FabricAlias {
+  id           String   @id @default(cuid())
+  companyId    String
+  supplierCnpj String
+  productCode  String // cProd da nota
+  description  String // como o fornecedor escreve (para conferência)
+  fabricId     String
+  color        String
+  updatedAt    DateTime @updatedAt
+
+  fabric Fabric @relation(fields: [fabricId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, supplierCnpj, productCode])
+  @@index([fabricId])
 }
 
 /// Rolo/lote físico de um tecido — rastreado individualmente (o rendimento
@@ -2804,11 +2845,14 @@ model FabricRoll {
   pricePerKg  Float // valor pago por kg
   arrivedAt   DateTime @default(now())
   notes       String?
+  invoiceId   String? // nota fiscal que trouxe este rolo (RN-122)
 
-  fabric   Fabric    @relation(fields: [fabricId], references: [id], onDelete: Cascade)
+  fabric   Fabric         @relation(fields: [fabricId], references: [id], onDelete: Cascade)
+  invoice  FabricInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   cutRolls CutRoll[]
 
   @@index([fabricId])
+  @@index([invoiceId])
 }
 
 /// Rolo usado dentro de um corte — o corte SEMPRE pode ter vários rolos

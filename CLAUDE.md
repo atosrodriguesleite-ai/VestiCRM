@@ -4465,6 +4465,61 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   outro; foi a diferença de R$ 9 mil que o dono caçou em 31/08/2026).
 - **Produção** (gated por loja): tecidos, rolos, cortes multi-cor, costura,
   lotes/facções, defeitos, simulador, etiquetas.
+  **RN-122 · A NOTA FISCAL DE TECIDO VIRA ESTOQUE DE TECIDO: QUEM FALA É O
+  XML, O VALOR DO QUILO É CONTA DO SERVIDOR, E O NOME É RECONHECIDO PELO
+  CÓDIGO DO FORNECEDOR** (`lib/producao/nota-de-tecido-regra.ts` pura +
+  `lib/producao/nota-de-tecido.ts`, tabelas `FabricInvoice` e `FabricAlias`,
+  `FabricRoll.invoiceId`, rotas `/api/producao/notas`, botão "Lançar nota
+  fiscal" em Produção → Configurações, `nota-de-tecido.tsx`, 30/12/2026):
+  pedido do dono com o DANFE de um fornecedor de malha — *"o sistema ler uma
+  nota fiscal para lançar no estoque de tecidos; salvar quilos, valor do
+  quilo; reconhecer o nome do tecido e somar automaticamente"*. Seis réguas:
+  (1) **lê o XML da NF-e, não o PDF**: no XML os números são campos; no PDF
+  são desenho, e ler coluna de desenho é adivinhar um número que vira CUSTO
+  do tecido — o PDF escolhido é recusado dizendo qual arquivo usar; (2) **dois
+  passos e nos dois quem lê a nota é o servidor**: a prévia não grava nada, e
+  o lançamento relê o MESMO XML — a tela só diz, por linha, qual tecido, qual
+  cor e se a linha entra; **quilos e valor nunca vêm da tela** (a linha em kg
+  usa os quilos da nota; a que NÃO é vendida em kg exige os quilos
+  informados, nunca adivinhados) e o **valor do quilo é valor da linha
+  (com o desconto dela) ÷ quilos**, com 4 casas; (3) **cada linha vira um
+  rolo/lote** do tecido (cor, quilos, valor do quilo, lote "NF número") — o
+  estoque do tecido é a SOMA dos rolos (a tela mostra "N kg em estoque" por
+  tecido) e cada lote guarda o preço DELE, que é o que o custo do corte lê;
+  (4) **reconhecer o nome**: a memória (`FabricAlias`) liga o CÓDIGO DO
+  PRODUTO DO FORNECEDOR (CNPJ + `cProd`) ao tecido e à cor daqui, aprendida
+  no primeiro lançamento e usada sozinha nos seguintes ("reconhecido"); sem
+  memória o sistema só SUGERE — o tecido cujo nome inteiro aparece na
+  descrição (o mais longo; empate não sugere) e a cor conhecida escrita
+  nela — e a tela pede a conferência ("parece este — confira"); tecido novo
+  nasce da própria janela, com largura, gramatura, composição e rendimento
+  (1000 ÷ gramatura × largura) tirados da descrição e editáveis, e **linhas
+  com o mesmo nome viram UM tecido** com uma cor em cada; (5) **a mesma nota
+  não entra duas vezes** (chave de acesso única por loja; a prévia diz
+  quando e por quem foi lançada), nota NÃO autorizada é recusada, XML sem
+  protocolo entra com aviso, e tudo é conferido ANTES de gravar, numa
+  transação (tecido de outra loja ou linha torta: nada fica pela metade,
+  RN-013); (6) **desfazer** apaga os rolos que a nota trouxe e a nota, só
+  enquanto NENHUM deles foi usado em corte (aí a recusa diz qual), com
+  registro na Central de Comunicação (`producao.nota-de-tecido` e
+  `-desfeita`). **Três achados da revisão**: a memória só vale para tecido
+  ATIVO e o lançamento recusa o desativado (a janela só lista os ativos — um
+  id fora da lista mostrava um tecido e lançava em outro); a prévia **avisa
+  a nota de REMESSA** (`ehRemessa`: natureza ou CFOP 5923/6923/5924/6924 —
+  nesse tipo de compra existe também a nota de VENDA, com outra chave, e
+  lançar as duas dobra o estoque) e avisa quando **outra nota do mesmo
+  fornecedor com os mesmos quilos** já entrou (`parecidaCom`); e os quilos
+  digitados na linha que não é em kg são **ditos como foram lidos** ("15.380"
+  com ponto é milhar na régua da casa, e a tela avisa e sugere a vírgula).
+  **Limites ditos**: o valor do quilo é o da linha da nota —
+  frete, IPI e ICMS-ST cobrados à parte não entram; a memória é por código
+  do fornecedor, então código novo para a mesma cor pede a escolha de novo;
+  apagar à mão todos os rolos de uma nota deixa a nota na lista (o desfazer
+  a tira); a nota não confere se o destinatário é a loja (a tela mostra o
+  nome); a leitura foi testada com uma amostra no formato da nota do dono,
+  **não com o arquivo XML de verdade do fornecedor**. Provado contra o
+  Postgres local (`scripts/e2e-nota-de-tecido.ts`, 36 conferências) e
+  guardado em `nota-de-tecido.test.ts`.
 - **Produtos · RN-056 · Reajuste de preço em lote por CATEGORIA**
   (`lib/reajuste-preco.ts`, botão "Reajustar preço" na tela Produtos,
   15/09/2026): pedido do dono — a cliente queria mudar o preço de uma

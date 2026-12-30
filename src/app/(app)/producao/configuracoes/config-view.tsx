@@ -10,6 +10,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Pencil, Plus, Shirt, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui";
+import { BotaoDaNotaDeTecido, NotasLancadas, type NotaLancada } from "./nota-de-tecido";
 
 export type Ajustes = {
   tables: { name: string; lengthM: number }[];
@@ -54,14 +55,16 @@ export function ProducaoConfigView({
   tecidos,
   ajustes,
   faccoes,
+  notas = [],
 }: {
   tecidos: TecidoRow[];
   ajustes: Ajustes;
   faccoes: FaccaoConfigRow[];
+  notas?: NotaLancada[];
 }) {
   return (
     <div className="space-y-6">
-      <Tecidos tecidos={tecidos} />
+      <Tecidos tecidos={tecidos} notas={notas} />
       <Faccoes faccoes={faccoes} />
       <Listas ajustes={ajustes} />
     </div>
@@ -154,7 +157,7 @@ function Faccoes({ faccoes }: { faccoes: FaccaoConfigRow[] }) {
 
 /* ------------------------------------------------------- tecidos e rolos */
 
-function Tecidos({ tecidos }: { tecidos: TecidoRow[] }) {
+function Tecidos({ tecidos, notas }: { tecidos: TecidoRow[]; notas: NotaLancada[] }) {
   const router = useRouter();
   const [form, setForm] = useState(tecidos.length === 0);
   const [salvando, setSalvando] = useState(false);
@@ -203,12 +206,15 @@ function Tecidos({ tecidos }: { tecidos: TecidoRow[] }) {
         <h2 className="font-semibold flex items-center gap-2">
           <Shirt className="size-4 text-brand-600" /> Tecidos e rolos
         </h2>
-        <button
-          onClick={() => setForm(!form)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 hover:border-brand-300 text-gray-600 text-xs font-medium px-3 py-2 transition"
-        >
-          <Plus className="size-3.5" /> Novo tecido
-        </button>
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <BotaoDaNotaDeTecido />
+          <button
+            onClick={() => setForm(!form)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 hover:border-brand-300 text-gray-600 text-xs font-medium px-3 py-2 transition"
+          >
+            <Plus className="size-3.5" /> Novo tecido
+          </button>
+        </div>
       </div>
 
       {form && (
@@ -265,6 +271,7 @@ function Tecidos({ tecidos }: { tecidos: TecidoRow[] }) {
           ))}
         </div>
       )}
+      <NotasLancadas notas={notas} />
     </Card>
   );
 }
@@ -333,6 +340,14 @@ function TecidoCard({ tecido: t }: { tecido: TecidoRow }) {
           </p>
         </div>
         <div className="flex items-center gap-1.5">
+          {t.rolls.length > 0 && (
+            <span className="text-xs font-semibold text-gray-700 mr-1">
+              {t.rolls
+                .reduce((a, r) => a + r.remainingKg, 0)
+                .toLocaleString("pt-BR", { maximumFractionDigits: 2 })}{" "}
+              kg em estoque
+            </span>
+          )}
           <button
             onClick={() => setRolo(!rolo)}
             className="text-xs text-brand-600 font-medium underline underline-offset-2"

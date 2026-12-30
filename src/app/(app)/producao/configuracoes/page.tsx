@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ProducaoConfigPage() {
   const user = await requireUser();
-  const [fabrics, settings, faccoes] = await Promise.all([
+  const [fabrics, settings, faccoes, notasLancadas] = await Promise.all([
     db.fabric.findMany({
       where: { companyId: user.companyId },
       include: { rolls: { orderBy: { arrivedAt: "desc" } } },
@@ -17,6 +17,13 @@ export default async function ProducaoConfigPage() {
     db.sewingFaction.findMany({
       where: { companyId: user.companyId },
       orderBy: { name: "asc" },
+    }),
+    // as últimas notas de tecido lançadas (RN-122), para conferir e desfazer
+    db.fabricInvoice.findMany({
+      where: { companyId: user.companyId },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+      include: { rolls: { select: { weightKg: true } } },
     }),
   ]);
 
@@ -67,6 +74,15 @@ export default async function ProducaoConfigPage() {
       <ProducaoConfigView
         tecidos={tecidos}
         ajustes={ajustes}
+        notas={notasLancadas.map((n) => ({
+          id: n.id,
+          numero: n.numero,
+          fornecedor: n.supplierName,
+          em: n.createdAt.toISOString(),
+          por: n.createdBy,
+          kg: n.rolls.reduce((a, r) => a + r.weightKg, 0),
+          rolos: n.rolls.length,
+        }))}
         faccoes={faccoes.map((f) => ({
           id: f.id,
           name: f.name,

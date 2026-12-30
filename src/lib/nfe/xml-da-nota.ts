@@ -72,7 +72,7 @@ export const TETO_DO_XML = 4_000_000;
  * nomes). O nome é conferido inteiro: "IE" não casa com "IEST", "ide" não
  * casa com "idEstrangeiro".
  */
-function bloco(xml: string, tag: string): string | null {
+export function bloco(xml: string, tag: string): string | null {
   const abre = new RegExp(`<(?:[A-Za-z0-9_]+:)?${tag}(?=[\\s>/])[^>]*?(/?)>`);
   const m = abre.exec(xml);
   if (!m) return null;
@@ -104,7 +104,7 @@ function decodificar(texto: string): string {
 }
 
 /** O texto de um campo simples dentro do bloco (sem tags por dentro). */
-function campo(dentro: string | null, tag: string): string {
+export function campo(dentro: string | null, tag: string): string {
   if (dentro == null) return "";
   const miolo = bloco(dentro, tag);
   if (miolo == null || miolo.includes("<")) return "";
