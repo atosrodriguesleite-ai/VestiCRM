@@ -324,6 +324,9 @@ export function BotaoDaNotaDeTecido() {
                                 {i.sugestao.origem === "lembrado" && l.tecido === i.sugestao.fabricId && (
                                   <span className="ml-1.5 text-emerald-700 font-normal">reconhecido</span>
                                 )}
+                                {i.sugestao.origem === "pelo-nome" && l.tecido === i.sugestao.fabricId && (
+                                  <span className="ml-1.5 text-emerald-700 font-normal">reconhecido pelo nome</span>
+                                )}
                                 {i.sugestao.origem === "parecido" && l.tecido === i.sugestao.fabricId && (
                                   <span className="ml-1.5 text-amber-700 font-normal">parece este — confira</span>
                                 )}

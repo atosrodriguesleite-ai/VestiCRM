@@ -303,35 +303,255 @@ export function fichaDaDescricao(descricao: string, cor: string): FichaSugerida 
   };
 }
 
-export type Memoria = { productCode: string; fabricId: string; color: string };
+/** `description` é como o fornecedor escreveu a linha quando ela foi lançada */
+export type Memoria = { productCode: string; fabricId: string; color: string; description?: string };
 
 export type Sugestao = {
   fabricId: string | null;
   color: string;
-  /** "lembrado" = já lançado antes com este código; "parecido" = palpite pelo nome */
-  origem: "lembrado" | "parecido" | null;
+  /**
+   * "lembrado" = já lançado antes com este código; "pelo-nome" = código novo,
+   * mas a descrição bate com o histórico do fornecedor; "parecido" = palpite
+   */
+  origem: "lembrado" | "pelo-nome" | "parecido" | null;
   ficha: FichaSugerida;
 };
 
-/** A sugestão de UMA linha: a memória manda; sem ela, o palpite. */
+/** teto de memórias comparadas par a par (a conta é N²) */
+const TETO_DO_HISTORICO = 300;
+/** o pedaço que muda entre duas descrições (a cor) é curto */
+const TETO_DO_MIOLO = 4;
+/** e o resto da frase tem que ser igual em pelo menos este tanto de palavras */
+const MINIMO_EM_COMUM = 3;
+
+const palavrasDe = (texto: string) => limpo(texto).split(" ").filter(Boolean);
+const temPalavra = (ps: string[]) => ps.some((p) => /[a-z]{3,}/.test(p));
+
+/** quantas palavras iguais no começo e no fim — ou nulo se o que muda não tem cara de cor */
+function corte(pa: string[], pb: string[]): { ini: number; fim: number } | null {
+  let ini = 0;
+  while (ini < pa.length && ini < pb.length && pa[ini] === pb[ini]) ini++;
+  let fim = 0;
+  while (
+    fim < pa.length - ini &&
+    fim < pb.length - ini &&
+    pa[pa.length - 1 - fim] === pb[pb.length - 1 - fim]
+  )
+    fim++;
+  const ma = pa.length - ini - fim;
+  const mb = pb.length - ini - fim;
+  if (ini + fim < MINIMO_EM_COMUM) return null;
+  if (ma === 0 || mb === 0 || ma > TETO_DO_MIOLO || mb > TETO_DO_MIOLO) return null;
+  if (!temPalavra(pa.slice(ini, pa.length - fim)) || !temPalavra(pb.slice(ini, pb.length - fim)))
+    return null;
+  return { ini, fim };
+}
+
+/**
+ * O que MUDA entre duas descrições do mesmo fornecedor: tira o começo e o fim
+ * iguais e devolve o miolo de cada uma, com as palavras VIZINHAS dele.
+ * "…MALHA RUBY WINE PAC…" contra "…MALHA PRETO PAC…" dá "ruby wine" e
+ * "preto", entre "malha" e "pac". Só vale quando os dois miolos são curtos,
+ * têm palavra de verdade e o resto da frase é igual.
+ */
+export function mioloQueMuda(
+  a: string,
+  b: string
+): { deA: string; deB: string; antes: string; depois: string } | null {
+  const pa = palavrasDe(a);
+  const pb = palavrasDe(b);
+  const c = corte(pa, pb);
+  if (!c) return null;
+  return {
+    deA: pa.slice(c.ini, pa.length - c.fim).join(" "),
+    deB: pb.slice(c.ini, pb.length - c.fim).join(" "),
+    antes: pa[c.ini - 1] ?? "",
+    depois: pa[pa.length - c.fim] ?? "",
+  };
+}
+
+/** como o fornecedor chama uma cor, e ENTRE quais palavras esse nome aparece */
+export type CorDoFornecedor = { nome: string; antes: string; depois: string; cor: string };
+
+type Lembranca = {
+  m: Memoria;
+  ps: string[];
+  texto: string;
+  /** de onde até onde, nas palavras DESTA descrição, mora a cor (pelas irmãs) */
+  faixa: { de: number; ate: number } | null;
+};
+type Historico = { itens: Lembranca[]; cores: CorDoFornecedor[] };
+
+/** o histórico é o mesmo para todas as linhas da nota: monta-se UMA vez por lista */
+const guardado = new WeakMap<Memoria[], Historico>();
+
+function historicoDe(memorias: Memoria[]): Historico {
+  const ja = guardado.get(memorias);
+  if (ja) return ja;
+  const itens: Lembranca[] = memorias
+    .filter((m) => m.description)
+    .slice(0, TETO_DO_HISTORICO)
+    .map((m) => {
+      const ps = palavrasDe(m.description!);
+      return { m, ps, texto: ps.join(" "), faixa: null };
+    });
+  const mapa = new Map<string, CorDoFornecedor>();
+  const duvida = new Set<string>();
+  const anotar = (nome: string, antes: string, depois: string, cor: string) => {
+    const chave = `${antes}|${nome}|${depois}`;
+    if (duvida.has(chave)) return;
+    const tem = mapa.get(chave);
+    if (!tem) mapa.set(chave, { nome, antes, depois, cor: cor.trim() });
+    else if (limpo(tem.cor) !== limpo(cor)) {
+      // o mesmo nome, no mesmo lugar, para duas cores daqui: dúvida, não vale
+      mapa.delete(chave);
+      duvida.add(chave);
+    }
+  };
+  const alargar = (l: Lembranca, de: number, ate: number) => {
+    l.faixa = l.faixa
+      ? { de: Math.min(l.faixa.de, de), ate: Math.max(l.faixa.ate, ate) }
+      : { de, ate };
+  };
+  for (let i = 0; i < itens.length; i++)
+    for (let j = i + 1; j < itens.length; j++) {
+      const a = itens[i];
+      const b = itens[j];
+      // só o MESMO tecido em cores DIFERENTES ensina onde mora a cor
+      if (a.m.fabricId !== b.m.fabricId) continue;
+      if (!a.m.color.trim() || !b.m.color.trim() || limpo(a.m.color) === limpo(b.m.color)) continue;
+      const c = corte(a.ps, b.ps);
+      if (!c) continue;
+      const antes = a.ps[c.ini - 1] ?? "";
+      const depois = a.ps[a.ps.length - c.fim] ?? "";
+      anotar(a.ps.slice(c.ini, a.ps.length - c.fim).join(" "), antes, depois, a.m.color);
+      anotar(b.ps.slice(c.ini, b.ps.length - c.fim).join(" "), antes, depois, b.m.color);
+      alargar(a, c.ini, a.ps.length - c.fim);
+      alargar(b, c.ini, b.ps.length - c.fim);
+    }
+  const h = { itens, cores: [...mapa.values()] };
+  guardado.set(memorias, h);
+  return h;
+}
+
+/**
+ * COMO O FORNECEDOR CHAMA CADA COR, aprendido do histórico: duas linhas já
+ * lançadas no MESMO tecido, em cores DIFERENTES, cuja descrição só muda num
+ * pedaço curto — esse pedaço é o nome da cor para o fornecedor ("ruby wine"
+ * → "Vinho"). O nome vale só NO MESMO LUGAR (entre as mesmas palavras
+ * vizinhas): de AZUL MARINHO e AZUL ROYAL aprende-se "royal depois de azul",
+ * que não serve para VERDE ROYAL (achado da revisão). O mesmo nome, no mesmo
+ * lugar, apontando para duas cores daqui é dúvida, e sai.
+ */
+export function coresDoFornecedor(memorias: Memoria[]): CorDoFornecedor[] {
+  return historicoDe(memorias).cores;
+}
+
+/** a cor do fornecedor escrita nesta descrição, no lugar em que foi aprendida */
+function corPeloHistorico(ps: string[], cores: CorDoFornecedor[]): string | null {
+  let melhor: { cor: string; tam: number } | null = null;
+  let empate = false;
+  for (const c of cores) {
+    const nome = c.nome.split(" ");
+    for (let p = 0; p + nome.length <= ps.length; p++) {
+      if (!nome.every((n, k) => ps[p + k] === n)) continue;
+      if ((ps[p - 1] ?? "") !== c.antes || (ps[p + nome.length] ?? "") !== c.depois) continue;
+      if (!melhor || c.nome.length > melhor.tam) {
+        melhor = { cor: c.cor, tam: c.nome.length };
+        empate = false;
+      } else if (c.nome.length === melhor.tam && limpo(c.cor) !== limpo(melhor.cor)) empate = true;
+      break;
+    }
+  }
+  return melhor && !empate ? melhor.cor : null;
+}
+
+/** largura, gramatura e composição iguais — o que faz dois artigos serem o mesmo tecido */
+function mesmaFicha(a: string, b: string): boolean {
+  const fa = fichaDaDescricao(a, "");
+  const fb = fichaDaDescricao(b, "");
+  return (
+    fa.widthM === fb.widthM &&
+    fa.grammage === fb.grammage &&
+    limpo(fa.composition ?? "") === limpo(fb.composition ?? "")
+  );
+}
+
+/**
+ * A linha nova e a lembrada são o MESMO artigo em outra cor? Só com PROVA de
+ * que o pedaço que muda é o lugar da COR — senão "LISA" contra "CANELADA"
+ * (outro artigo) passava por cor (achado da revisão). Vale uma de duas:
+ *  - o pedaço da lembrada É a cor que a loja deu a ela ("0005 preto" → Preto);
+ *  - o pedaço cai dentro de onde o histórico já viu a cor mudar nesse artigo.
+ */
+function mesmoArtigoEmOutraCor(ps: string[], descricao: string, l: Lembranca): boolean {
+  const c = corte(ps, l.ps);
+  if (!c || !mesmaFicha(descricao, l.m.description!)) return false;
+  const de = c.ini;
+  const ate = l.ps.length - c.fim;
+  const letras = l.ps.slice(de, ate).filter((p) => !/^\d+$/.test(p)).join(" ");
+  if (letras !== "" && letras === limpo(l.m.color)) return true;
+  return !!l.faixa && de >= l.faixa.de && ate <= l.faixa.ate;
+}
+
+/**
+ * CÓDIGO NOVO, NOME CONHECIDO. O fornecedor troca o código do produto (ou é
+ * uma cor que nunca veio), mas a descrição conta a história:
+ *  - descrição IGUAL a uma já lançada → o mesmo tecido e a mesma cor (se o
+ *    histórico discorda sobre o tecido, é dúvida: não diz tecido nenhum);
+ *  - o mesmo artigo em outra cor (`mesmoArtigoEmOutraCor`) → o mesmo TECIDO,
+ *    se todas as lembradas concordam;
+ *  - a cor: o nome que o fornecedor usa e o histórico já ensinou, no lugar em
+ *    que foi aprendido (`coresDoFornecedor`; o nome mais longo vence).
+ * Não achou com segurança, devolve nulo no campo — nunca chuta.
+ */
+export function reconhecerPeloNome(
+  descricao: string,
+  memorias: Memoria[],
+  tecidoVale: (fabricId: string) => boolean
+): { fabricId: string | null; color: string | null } {
+  const h = historicoDe(memorias);
+  const ps = palavrasDe(descricao);
+  const texto = ps.join(" ");
+  const vivas = h.itens.filter((l) => tecidoVale(l.m.fabricId));
+  const cor = corPeloHistorico(ps, h.cores);
+
+  const iguais = vivas.filter((l) => l.texto === texto);
+  if (iguais.length > 0) {
+    if (new Set(iguais.map((l) => l.m.fabricId)).size !== 1) return { fabricId: null, color: cor };
+    const umaCor = new Set(iguais.map((l) => limpo(l.m.color))).size === 1;
+    return { fabricId: iguais[0].m.fabricId, color: umaCor ? iguais[0].m.color : cor };
+  }
+
+  const irmas = vivas.filter((l) => mesmoArtigoEmOutraCor(ps, descricao, l));
+  const fabricId =
+    irmas.length > 0 && new Set(irmas.map((l) => l.m.fabricId)).size === 1
+      ? irmas[0].m.fabricId
+      : null;
+  return { fabricId, color: cor };
+}
+
+/** A sugestão de UMA linha: a memória do código manda; depois o nome; por fim o palpite. */
 export function sugerirLinha(
   item: Pick<ItemDaNota, "codigo" | "descricao">,
   memorias: Memoria[],
   tecidos: TecidoConhecido[],
   cores: string[]
 ): Sugestao {
+  // só tecido ATIVO: a janela só lista os ativos, e um id fora da lista
+  // faria o campo mostrar um tecido e lançar em outro (achado da revisão)
+  const ativo = (id: string) => tecidos.some((t) => t.id === id && t.active !== false);
   const lembrado = item.codigo
-    ? memorias.find(
-        // só tecido ATIVO: a janela só lista os ativos, e um id fora da lista
-        // faria o campo mostrar um tecido e lançar em outro (achado da revisão)
-        (m) =>
-          m.productCode === item.codigo &&
-          tecidos.some((t) => t.id === m.fabricId && t.active !== false)
-      )
+    ? memorias.find((m) => m.productCode === item.codigo && ativo(m.fabricId))
     : undefined;
-  const cor = lembrado?.color ?? corNaDescricao(item.descricao, cores);
+  if (lembrado) {
+    const ficha = fichaDaDescricao(item.descricao, lembrado.color);
+    return { fabricId: lembrado.fabricId, color: lembrado.color, origem: "lembrado", ficha };
+  }
+  const nome = reconhecerPeloNome(item.descricao, memorias, ativo);
+  const cor = nome.color ?? corNaDescricao(item.descricao, cores);
   const ficha = fichaDaDescricao(item.descricao, cor);
-  if (lembrado) return { fabricId: lembrado.fabricId, color: cor, origem: "lembrado", ficha };
+  if (nome.fabricId) return { fabricId: nome.fabricId, color: cor, origem: "pelo-nome", ficha };
   const parecido = tecidoParecido(item.descricao, tecidos);
   return { fabricId: parecido, color: cor, origem: parecido ? "parecido" : null, ficha };
 }

@@ -4488,7 +4488,28 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   tecido) e cada lote guarda o preço DELE, que é o que o custo do corte lê;
   (4) **reconhecer o nome**: a memória (`FabricAlias`) liga o CÓDIGO DO
   PRODUTO DO FORNECEDOR (CNPJ + `cProd`) ao tecido e à cor daqui, aprendida
-  no primeiro lançamento e usada sozinha nos seguintes ("reconhecido"); sem
+  no primeiro lançamento e usada sozinha nos seguintes ("reconhecido");
+  **código novo, nome conhecido** (`reconhecerPeloNome`, 30/12/2026, pedido
+  do dono com o print: a fábrica chama de "RUBY WINE" o que a loja chama de
+  "Vinho"): a memória guarda a descrição do fornecedor, e a linha de código
+  desconhecido é comparada com o histórico DELE — descrição igual é o mesmo
+  tecido e a mesma cor (a mesma descrição lançada em dois tecidos é dúvida:
+  não diz tecido); o mesmo artigo em outra cor (`mesmoArtigoEmOutraCor`:
+  descrição que só muda num pedaço curto, `mioloQueMuda`, com a MESMA
+  largura, gramatura e composição) é o mesmo TECIDO, se o histórico inteiro
+  concorda e **só com prova de que o pedaço que muda é o lugar da COR** — o
+  pedaço da linha lembrada é a cor que a loja deu a ela, ou cai onde o
+  histórico já viu a cor mudar naquele artigo; sem isso "LISA" contra
+  "CANELADA" passava por cor (achado da revisão); e o nome que o fornecedor
+  dá à cor é aprendido de duas linhas já lançadas no mesmo tecido em cores
+  diferentes (`coresDoFornecedor`: o pedaço que muda é o nome da cor, e ele
+  vale **só no mesmo lugar, entre as mesmas palavras vizinhas** — de AZUL
+  MARINHO e AZUL ROYAL aprende-se "royal depois de azul", que não serve para
+  VERDE ROYAL, achado da revisão; o mesmo nome no mesmo lugar apontando para
+  duas cores daqui é dúvida e não vale) — a tela diz "reconhecido pelo
+  nome"; o histórico é montado uma vez por prévia; o código conhecido
+  continua mandando, e nada
+  é chutado: sem segurança o campo fica para a pessoa; sem
   memória o sistema só SUGERE — o tecido cujo nome inteiro aparece na
   descrição (o mais longo; empate não sugere) e a cor conhecida escrita
   nela — e a tela pede a conferência ("parece este — confira"); tecido novo
@@ -4500,7 +4521,11 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   protocolo entra com aviso, e tudo é conferido ANTES de gravar, numa
   transação (tecido de outra loja ou linha torta: nada fica pela metade,
   RN-013); (6) **desfazer** apaga os rolos que a nota trouxe e a nota, só
-  enquanto NENHUM deles foi usado em corte (aí a recusa diz qual), com
+  enquanto NENHUM deles foi usado em corte (aí a recusa diz qual), **e leva
+  junto o que a nota ensinou** (a memória daquele tecido, cor e descrição
+  sai, salvo quando outro rolo de nota do mesmo fornecedor a confirma —
+  desfazer é o conserto de quem lançou errado, e a memória que ficasse
+  seguiria ensinando outros códigos pelo nome, achado da revisão), com
   registro na Central de Comunicação (`producao.nota-de-tecido` e
   `-desfeita`). **Três achados da revisão**: a memória só vale para tecido
   ATIVO e o lançamento recusa o desativado (a janela só lista os ativos — um
@@ -4512,13 +4537,18 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   digitados na linha que não é em kg são **ditos como foram lidos** ("15.380"
   com ponto é milhar na régua da casa, e a tela avisa e sugere a vírgula).
   **Limites ditos**: o valor do quilo é o da linha da nota —
-  frete, IPI e ICMS-ST cobrados à parte não entram; a memória é por código
-  do fornecedor, então código novo para a mesma cor pede a escolha de novo;
+  frete, IPI e ICMS-ST cobrados à parte não entram; o nome da cor do
+  fornecedor só é aprendido depois de DUAS cores lançadas no mesmo tecido (com
+  uma só não dá para saber qual palavra é a cor — a segunda cor de um
+  tecido que só teve uma, com nome diferente do da loja, cai na sugestão
+  comum), e o reconhecimento pelo
+  nome depende de o fornecedor escrever a descrição no mesmo molde — mudou o
+  molde, volta a sugestão comum;
   apagar à mão todos os rolos de uma nota deixa a nota na lista (o desfazer
   a tira); a nota não confere se o destinatário é a loja (a tela mostra o
   nome); a leitura foi testada com uma amostra no formato da nota do dono,
   **não com o arquivo XML de verdade do fornecedor**. Provado contra o
-  Postgres local (`scripts/e2e-nota-de-tecido.ts`, 36 conferências) e
+  Postgres local (`scripts/e2e-nota-de-tecido.ts`, 46 conferências) e
   guardado em `nota-de-tecido.test.ts`.
 - **Produtos · RN-056 · Reajuste de preço em lote por CATEGORIA**
   (`lib/reajuste-preco.ts`, botão "Reajustar preço" na tela Produtos,

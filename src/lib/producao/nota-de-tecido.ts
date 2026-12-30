@@ -71,7 +71,9 @@ export async function previaDaNota(
     }),
     db.fabricAlias.findMany({
       where: { companyId, supplierCnpj: nota.emitente.cnpj },
-      select: { productCode: true, fabricId: true, color: true },
+      select: { productCode: true, fabricId: true, color: true, description: true },
+      // as mais recentes primeiro: o reconhecimento pelo nome olha as últimas
+      orderBy: { updatedAt: "desc" },
     }),
     coresDaLoja(companyId),
     db.fabricInvoice.findUnique({
@@ -342,6 +344,8 @@ export async function desfazerNota(
             select: {
               id: true,
               color: true,
+              fabricId: true,
+              notes: true,
               weightKg: true,
               remainingKg: true,
               fabric: { select: { name: true } },
@@ -359,6 +363,36 @@ export async function desfazerNota(
           `O tecido ${usado.fabric.name} · ${usado.color} desta nota já foi usado em corte — o lançamento não pode mais ser desfeito. Corrija o rolo na lista, se preciso.`
         );
       await tx.fabricRoll.deleteMany({ where: { invoiceId: nf.id } });
+      // O QUE A NOTA ENSINOU SAI COM ELA (achado da revisão): desfazer é o
+      // conserto de quem lançou errado, e a memória que ficasse seguiria
+      // preenchendo — e, pelo nome, ensinando outros códigos. Fica só a que
+      // outro rolo de nota deste fornecedor ainda confirma (mesmo tecido, cor
+      // e descrição).
+      const vistos = new Set<string>();
+      for (const r of nf.rolls) {
+        const descricao = (r.notes ?? "").slice(0, 300);
+        const chave = `${r.fabricId}|${r.color}|${descricao}`;
+        if (!descricao || vistos.has(chave)) continue;
+        vistos.add(chave);
+        const confirma = await tx.fabricRoll.count({
+          where: {
+            fabricId: r.fabricId,
+            color: r.color,
+            notes: r.notes,
+            invoice: { companyId: quem.companyId, supplierCnpj: nf.supplierCnpj },
+          },
+        });
+        if (confirma > 0) continue;
+        await tx.fabricAlias.deleteMany({
+          where: {
+            companyId: quem.companyId,
+            supplierCnpj: nf.supplierCnpj,
+            fabricId: r.fabricId,
+            color: r.color,
+            description: descricao,
+          },
+        });
+      }
       await tx.fabricInvoice.delete({ where: { id: nf.id } });
       await tx.commEvent.create({
         data: {
