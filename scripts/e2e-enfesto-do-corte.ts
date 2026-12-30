@@ -18,7 +18,7 @@ import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { lancarNota } from "@/lib/producao/nota-de-tecido";
 import { dividirRolo } from "@/lib/producao/dividir-rolo";
-import { kgDosRolos, rolosDoCorte, tecidosComSaldo } from "@/lib/producao/tecido-do-corte";
+import { kgComSobra, kgDosRolos, rolosDoCorte, tecidosComSaldo } from "@/lib/producao/tecido-do-corte";
 import { gradeDoEnfesto } from "@/lib/producao/enfesto-do-corte";
 
 const APP = process.env.APP_URL ?? "http://127.0.0.1:3999";
@@ -157,7 +157,10 @@ async function main() {
     const status = juntos.map((j) => j.status).sort().join("|");
     conferir(status === "201|409", `um corte entra e o outro é recusado (${status})`);
     conferir((await db.fabricRoll.findUniqueOrThrow({ where: { id: inteiro.id } })).remainingKg === 0, "o rolo ficou em zero, nunca negativo");
-    conferir(String(juntos.find((j) => j.status === 409)?.json.error).includes("mudou enquanto"), "a recusa diz que o estoque mudou");
+    // conforme o instante em que o segundo chega, quem recusa é a conferência
+    // de saldo (o primeiro já gravou) ou a baixa condicionada (cruzaram no meio)
+    const recusa = String(juntos.find((j) => j.status === 409)?.json.error);
+    conferir(recusa.includes("mudou enquanto") || recusa.includes("tem só 0.00 kg"), "a recusa diz que o estoque mudou, ou que o rolo acabou");
 
     console.log("6) a nota com quilos de 4 casas");
     const xml4 = xml
@@ -167,6 +170,27 @@ async function main() {
     const l4 = await lancarNota(quem, xml4, [{ n: 2, fabricId: tecido.id, color: "Cinza", rolos: 1 }]);
     const cinza = await db.fabricRoll.findMany({ where: { fabricId: tecido.id, color: "Cinza" } });
     conferir(l4.ok && cinza.length === 1 && cinza[0].weightKg === 47.9701, "1 rolo: grava os 47,9701 kg EXATOS da nota");
+
+    console.log("7) a sobra pesada volta para o estoque (RN-125)");
+    const antesBranco = await estoqueDaLoja(loja.id);
+    const branco = antesBranco[0].cores.find((c) => c.color === "Branco")!;
+    const kgBranco = kgComSobra(kgDosRolos(branco, 1)!, 3.2)!;
+    conferir(kgBranco === 12.18, "1 rolo de branco (15,38 kg) com 3,2 kg de sobra: o corte baixa 12,18 kg");
+    const repB = rolosDoCorte(antesBranco, [{ fabricId: tecido.id, color: "Branco", kg: kgBranco }]);
+    const corteB = await api("POST", "/api/producao/cortes", { rolos: repB.ok ? repB.rolos : [], sobras: [] });
+    conferir(corteB.status === 201 && corteB.json.plannedKg === 12.18, "corte criado com 12,18 kg");
+    const prodB = await api("PATCH", `/api/producao/cortes/${corteB.json.id}`, {
+      action: "producao",
+      usedKg: corteB.json.plannedKg,
+      items: [{ name: "Alça", size: "M", color: "Branco", pieces: 6 }],
+      destinoSobra: "CORTAR_DEPOIS",
+    });
+    conferir(prodB.status === 200 && prodB.json.status === "FECHADO", "as peças entraram e o corte fechou");
+    const roloB = await db.fabricRoll.findMany({ where: { fabricId: tecido.id, color: "Branco" } });
+    conferir(roloB.length === 1 && Math.round(roloB[0].remainingKg * 1000) === 3200 && roloB[0].weightKg === 15.38, "o rolo de branco ficou com os 3,2 kg pesados (nenhum rolo novo foi criado)");
+    const depoisBranco = (await estoqueDaLoja(loja.id))[0].cores.find((c) => c.color === "Branco")!;
+    conferir(depoisBranco.comecados === 1 && kgDosRolos(depoisBranco, 1) === 3.2, "na lista: branco com 1 rolo já começado, e '1 rolo' agora são os 3,2 kg");
+    conferir(kgComSobra(kgDosRolos(depoisBranco, 1)!, 3.2) === null, "sobra igual ao que saiu não é sobra");
   } finally {
     await db.company.deleteMany({ where: { id: { in: [loja.id, vizinha.id] } } });
     await db.$disconnect();

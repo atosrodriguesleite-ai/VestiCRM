@@ -144,6 +144,42 @@ describe("novo corte: tecido e cor", () => {
     ]);
   });
 
+  it("RN-125 · sobra pesada: o corte baixa os rolos MENOS a sobra, e ela fica no último rolo", async () => {
+    const pedidos = abrir();
+    fireEvent.change(screen.getByLabelText("Tecido"), { target: { value: "viva" } });
+    const corVinho = (screen.getByLabelText("Cor") as HTMLSelectElement).options[1].value;
+    fireEvent.change(screen.getByLabelText("Cor"), { target: { value: corVinho } });
+    fireEvent.change(screen.getByLabelText("Quantidade"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Sobrou (kg pesado)"), { target: { value: "3,2" } });
+    expect(screen.getByText(/este corte baixa 38,73 kg \(41,93 kg dos rolos − 3,20 kg que voltam ao estoque\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Criar corte/ }));
+    await waitFor(() => expect(pedidos).toHaveLength(1));
+    const corpo = pedidos[0].corpo as { rolos: unknown; notes: string };
+    expect(corpo.rolos).toEqual([
+      { rollId: "antigo", kg: 10 },
+      { rollId: "novo", kg: 28.73 },
+    ]);
+    expect(corpo.notes).toContain("Sobra pesada que voltou ao estoque: Vinho 3,20 kg");
+  });
+
+  it("RN-125 · sobra maior que o que saiu dos rolos: a linha diz, e nada viaja", () => {
+    const pedidos = abrir();
+    fireEvent.change(screen.getByLabelText("Tecido"), { target: { value: "viva" } });
+    const corVinho = (screen.getByLabelText("Cor") as HTMLSelectElement).options[1].value;
+    fireEvent.change(screen.getByLabelText("Cor"), { target: { value: corVinho } });
+    fireEvent.change(screen.getByLabelText("Quantidade"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Sobrou (kg pesado)"), { target: { value: "12" } });
+    expect(screen.getByText(/A sobra tem que ser menor que os 10,00 kg/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Criar corte/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(pedidos).toHaveLength(0);
+  });
+
+  it("RN-125 · em kg o campo da sobra não existe (os quilos já são os usados)", () => {
+    abrir();
+    vinhoEmKg();
+    expect(screen.queryByLabelText("Sobrou (kg pesado)")).toBeNull();
+  });
+
   it("RN-124 · mais rolos do que há: a linha diz, e nada viaja", () => {
     const pedidos = abrir();
     fireEvent.change(screen.getByLabelText("Tecido"), { target: { value: "viva" } });

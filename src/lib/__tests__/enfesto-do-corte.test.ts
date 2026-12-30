@@ -1,8 +1,9 @@
-// Guarda RN-124 — o enfesto como ele é na mesa: folhas por cor, modelos do
+// Guarda RN-124, RN-125 — o enfesto como ele é na mesa: folhas por cor, modelos do
 // risco (com as vezes), peças = folhas × vezes, e o tecido contado em rolos.
 import { describe, expect, it } from "vitest";
 import { folhasEmTexto, gradeDoEnfesto, riscoEmTexto } from "@/lib/producao/enfesto-do-corte";
 import {
+  kgComSobra,
   kgDosRolos,
   partesIguais,
   repartirNosRolos,
@@ -144,5 +145,53 @@ describe("o tecido contado em rolos", () => {
     expect(Math.abs(tres.reduce((a, p) => a + p, 0) - 47.9701)).toBeLessThan(1e-9);
     for (const [kg, n] of [[48.14, 2], [31.02, 7], [0.005, 3]] as const)
       expect(partesIguais(kg, n).reduce((a, p) => a + Math.round(p * 1000), 0)).toBe(Math.round(kg * 1000));
+  });
+});
+
+describe("a sobra pesada volta para o estoque (RN-125)", () => {
+  const rolo = (id: string, kg: number, chegou: string): RoloComSaldo => ({
+    id,
+    fabricId: "f1",
+    fabricName: "Viva Light",
+    color: "Vermelho",
+    remainingKg: kg,
+    weightKg: kg,
+    yieldMPerKg: 3,
+    widthM: 1.2,
+    pricePerKg: 40,
+    arrivedAt: chegou,
+    lotCode: "NF 1",
+  });
+  const vermelho = () => tecidosComSaldo([rolo("a", 15, "2026-01-01"), rolo("b", 15, "2026-01-02")])[0].cores[0];
+
+  it("2 rolos de 15 kg com 3,2 kg de sobra baixam 26,8 kg", () => {
+    expect(kgComSobra(kgDosRolos(vermelho(), 2)!, 3.2)).toBe(26.8);
+  });
+
+  it("a sobra fica no último rolo aberto, que passa a sair primeiro", () => {
+    const kg = kgComSobra(30, 3.2)!;
+    const r = repartirNosRolos(vermelho().rolos, kg);
+    expect(r).toEqual({ ok: true, rolos: [{ rollId: "a", kg: 15 }, { rollId: "b", kg: 11.8 }] });
+    // depois do corte: o rolo "a" acabou e o "b" ficou com a sobra
+    const depois = tecidosComSaldo([{ ...rolo("b", 3.2, "2026-01-02"), weightKg: 15 }, rolo("c", 15, "2025-12-01")]);
+    expect(depois[0].cores[0].rolos[0].id).toBe("b");
+    expect(kgDosRolos(depois[0].cores[0], 1)).toBe(3.2);
+  });
+
+  it("sem sobra nada muda", () => {
+    expect(kgComSobra(30, 0)).toBe(30);
+  });
+
+  it("sobra negativa, igual ou maior que o que saiu não é sobra", () => {
+    expect(kgComSobra(30, 30)).toBeNull();
+    expect(kgComSobra(30, 31)).toBeNull();
+    expect(kgComSobra(30, -1)).toBeNull();
+    expect(kgComSobra(30, NaN)).toBeNull();
+    expect(kgComSobra(0, 0)).toBeNull();
+  });
+
+  it("não deixa resto de conta: 0,1 + 0,2 − 0,3", () => {
+    expect(kgComSobra(0.1 + 0.2, 0.3)).toBeNull();
+    expect(kgComSobra(15.99, 0.004)).toBe(15.986);
   });
 });

@@ -27,6 +27,7 @@ import {
   TETO_DE_ROLOS,
   deOndeSai,
   kgBR,
+  kgComSobra,
   kgDosRolos,
   rolosDoCorte,
   tecidosComSaldo,
@@ -120,6 +121,8 @@ type LinhaTecido = {
   folhas: string;
   /** na mesa de corte se conta em rolos; kg segue valendo */
   unidade: "rolos" | "kg";
+  /** RN-125: quilos PESADOS que sobraram dos rolos e voltam ao estoque */
+  sobrou: string;
 };
 /** um modelo desenhado no risco: nome, tamanho e quantas vezes aparece */
 type LinhaDoRisco = { nome: string; tamanho: string; vezes: string };
@@ -311,7 +314,7 @@ function NovoCorteModal({
     const t = tecidos.find((x) => x.fabricId === fabricId) ?? tecidos[0];
     // a próxima cor que ainda não está no corte (empilhar a mesma cor duas vezes é raro)
     const cor = t?.cores.find((c) => !usadas.includes(c.chave)) ?? t?.cores[0];
-    return { fabricId: t?.fabricId ?? "", chave: cor?.chave ?? "", kg: "", folhas: "", unidade: "rolos" };
+    return { fabricId: t?.fabricId ?? "", chave: cor?.chave ?? "", kg: "", folhas: "", unidade: "rolos", sobrou: "" };
   };
   const [linhasTecido, setLinhasTecido] = useState<LinhaTecido[]>(() => [linhaNova()]);
   const mudarLinha = (i: number, muda: Partial<LinhaTecido>) =>
@@ -347,8 +350,12 @@ function NovoCorteModal({
     const t = tecidos.find((x) => x.fabricId === l.fabricId);
     const cor = t?.cores.find((c) => c.chave === l.chave);
     const qtd = num(l.kg);
-    const kg = !cor || !(qtd > 0) ? NaN : l.unidade === "rolos" ? (kgDosRolos(cor, qtd) ?? NaN) : qtd;
-    return { l, t, cor, qtd, kg, folhas: parseInt(l.folhas, 10) || 0, par: pares.find((p) => p.id === l.chave) };
+    // em rolos: o que os rolos têm, menos a sobra pesada (RN-125)
+    const dosRolos = cor && qtd > 0 && l.unidade === "rolos" ? (kgDosRolos(cor, qtd) ?? NaN) : NaN;
+    const sobrou = l.unidade === "rolos" && l.sobrou.trim() ? num(l.sobrou) : 0;
+    const kg =
+      !cor || !(qtd > 0) ? NaN : l.unidade === "rolos" ? (dosRolos > 0 ? (kgComSobra(dosRolos, sobrou) ?? NaN) : NaN) : qtd;
+    return { l, t, cor, qtd, kg, dosRolos, sobrou, folhas: parseInt(l.folhas, 10) || 0, par: pares.find((p) => p.id === l.chave) };
   });
   const rolosValidos = linhas
     .map((x) => ({ roll: x.par, kg: x.kg }))
@@ -384,6 +391,8 @@ function NovoCorteModal({
     for (const x of linhas) {
       if (!x.cor) continue;
       const nome = `${x.t?.fabricName ?? ""} — ${x.cor.color}`;
+      if (x.dosRolos > 0 && !(x.kg > 0))
+        return `${nome}: a sobra tem que ser menor que os ${kgBR(x.dosRolos)} kg que saíram dos rolos. Confira o peso (use vírgula: 3,2).`;
       if (x.qtd > 0 && x.l.unidade === "rolos" && !(x.kg > 0))
         return `${nome}: há ${x.cor.rolos.length} ${x.cor.rolos.length === 1 ? "rolo" : "rolos"} em estoque e o corte pede ${x.l.kg}.`;
       if (temRisco && x.folhas > 0 && !(x.kg > 0)) return `${nome}: diga quanto tecido foi usado (rolos ou kg).`;
@@ -428,6 +437,11 @@ function NovoCorteModal({
     setErro("");
     const nomes = [...new Set(grade.modelos.map((m) => m.name))].join(" + ");
     const folhasDitas = folhasEmTexto(grade);
+    // RN-125: a sobra pesada fica escrita no corte (o rolo só mostra o saldo)
+    const sobrasDitas = linhas
+      .filter((x) => x.cor && x.kg > 0 && x.sobrou > 0)
+      .map((x) => `${x.cor!.color} ${kgBR(x.sobrou)} kg`)
+      .join(" · ");
     const res = await fetch("/api/producao/cortes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -440,7 +454,10 @@ function NovoCorteModal({
         productName: nomes ? nomes.slice(0, 120) : null,
         gradeInfo: temRisco ? riscoEmTexto(grade) : null,
         planName: plano || null,
-        notes: [folhasDitas && `Folhas: ${folhasDitas}`, obs].filter(Boolean).join("\n").slice(0, 1000) || null,
+        notes: [folhasDitas && `Folhas: ${folhasDitas}`, sobrasDitas && `Sobra pesada que voltou ao estoque: ${sobrasDitas}`, obs]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 1000) || null,
       }),
     });
     if (!res.ok) {
@@ -494,7 +511,7 @@ function NovoCorteModal({
             Para cada cor: quantas folhas e quanto tecido saiu (em rolos ou em kg).
           </p>
           <div className="space-y-2.5">
-            {linhas.map(({ l, t, cor, kg, qtd }, i) => (
+            {linhas.map(({ l, t, cor, kg, qtd, dosRolos, sobrou }, i) => (
               <div key={i} className="rounded-xl border border-gray-100 p-2.5 space-y-1.5">
                 <div className="grid grid-cols-[1fr_1fr_20px] gap-1.5 items-center">
                   <select
@@ -502,7 +519,7 @@ function NovoCorteModal({
                     value={l.fabricId}
                     onChange={(e) => {
                       const novo = tecidos.find((x) => x.fabricId === e.target.value);
-                      mudarLinha(i, { fabricId: e.target.value, chave: novo?.cores[0]?.chave ?? "", kg: "" });
+                      mudarLinha(i, { fabricId: e.target.value, chave: novo?.cores[0]?.chave ?? "", kg: "", sobrou: "" });
                     }}
                     className={inputCls}
                   >
@@ -515,7 +532,7 @@ function NovoCorteModal({
                   <select
                     aria-label="Cor"
                     value={l.chave}
-                    onChange={(e) => mudarLinha(i, { chave: e.target.value, kg: "" })}
+                    onChange={(e) => mudarLinha(i, { chave: e.target.value, kg: "", sobrou: "" })}
                     className={inputCls}
                   >
                     {(t?.cores ?? []).map((c) => (
@@ -556,7 +573,7 @@ function NovoCorteModal({
                   <select
                     aria-label="Unidade"
                     value={l.unidade}
-                    onChange={(e) => mudarLinha(i, { unidade: e.target.value as "rolos" | "kg", kg: "" })}
+                    onChange={(e) => mudarLinha(i, { unidade: e.target.value as "rolos" | "kg", kg: "", sobrou: "" })}
                     className={inputCls + " !w-auto !px-2"}
                   >
                     <option value="rolos">rolos</option>
@@ -576,17 +593,42 @@ function NovoCorteModal({
                     tudo
                   </button>
                 </div>
+                {l.unidade === "rolos" && (
+                  <label className="flex items-center gap-2 text-[11px] text-gray-500">
+                    <span className="whitespace-nowrap">Sobrou tecido? Pese e diga:</span>
+                    <span className="relative block w-28">
+                      <input
+                        aria-label="Sobrou (kg pesado)"
+                        value={l.sobrou}
+                        onChange={(e) => mudarLinha(i, { sobrou: e.target.value.replace(/[^\d.,]/g, "") })}
+                        inputMode="decimal"
+                        placeholder="0"
+                        className={inputCls + " pr-8"}
+                      />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">kg</span>
+                    </span>
+                  </label>
+                )}
                 {cor && (
                   <p className="text-[11px] text-gray-400">
                     Em estoque: {cor.rolos.length} {cor.rolos.length === 1 ? "rolo" : "rolos"}
                     {cor.comecados > 0 && ` (${cor.comecados} já começado${cor.comecados === 1 ? "" : "s"})`} ·{" "}
                     {kgBR(cor.remainingKg)} kg
                     {l.unidade === "rolos" && kg > 0 && (
-                      <span className="text-gray-600"> · este corte baixa {kgBR(kg)} kg</span>
+                      <span className="text-gray-600">
+                        {" "}
+                        · este corte baixa {kgBR(kg)} kg
+                        {sobrou > 0 && ` (${kgBR(dosRolos)} kg dos rolos − ${kgBR(sobrou)} kg que voltam ao estoque)`}
+                      </span>
                     )}
                   </p>
                 )}
-                {cor && l.unidade === "rolos" && qtd > 0 && !(kg > 0) && (
+                {cor && dosRolos > 0 && !(kg > 0) && (
+                  <p className="text-[11px] text-rose-600">
+                    A sobra tem que ser menor que os {kgBR(dosRolos)} kg que saíram dos rolos.
+                  </p>
+                )}
+                {cor && l.unidade === "rolos" && qtd > 0 && !(dosRolos > 0) && (
                   <p className="text-[11px] text-rose-600">
                     Só há {cor.rolos.length} {cor.rolos.length === 1 ? "rolo" : "rolos"} desta cor.
                   </p>
@@ -631,7 +673,7 @@ function NovoCorteModal({
                 setLinhasTecido((ls) =>
                   ls.map((x, i) =>
                     kgPorLinha[i] != null
-                      ? { ...x, unidade: "kg" as const, kg: kgPorLinha[i]!.toFixed(2).replace(".", ",") }
+                      ? { ...x, unidade: "kg" as const, sobrou: "", kg: kgPorLinha[i]!.toFixed(2).replace(".", ",") }
                       : x
                   )
                 );
@@ -894,7 +936,10 @@ function NovoCorteModal({
               <b>{fmtKg(kgTotal)}</b> de tecido saem do estoque:{" "}
               {linhas
                 .filter((x) => x.cor && x.kg > 0)
-                .map((x) => `${x.cor!.color} ${kgBR(x.kg)} kg`)
+                .map(
+                  (x) =>
+                    `${x.cor!.color} ${kgBR(x.kg)} kg${x.sobrou > 0 ? ` (sobra de ${kgBR(x.sobrou)} kg volta ao estoque)` : ""}`
+                )
                 .join(" · ")}
               .
             </p>

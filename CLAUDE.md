@@ -4695,6 +4695,35 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   verdade contra o Postgres local (`scripts/e2e-enfesto-do-corte.ts`, 29
   conferências) e guardado em `enfesto-do-corte.test.ts` (a conta e os
   rolos) e `novo-corte-tecido-e-cor.test.tsx` (a janela em jsdom).
+  **RN-125 · A SOBRA PESADA DO CORTE VOLTA PARA O ROLO: O CORTE BAIXA OS
+  ROLOS MENOS O QUE SOBROU** (`kgComSobra` em
+  `lib/producao/tecido-do-corte.ts`, campo "Sobrou (kg pesado)" por cor na
+  janela "Novo corte", `producao/cortes/cortes-view.tsx`, 30/12/2026): pedido
+  do dono logo depois da RN-124 — *"quando sobra um pedaço que não coube no
+  plano de corte, eu posso pesar ele e devolver para o estoque de tecidos"*.
+  A janela em ROLOS baixava os rolos inteiros; a saída era chutar "1,5 rolo"
+  no olho, sem usar a balança. Agora, contando em rolos, cada cor tem o campo
+  opcional da sobra: **o corte baixa os quilos dos rolos MENOS a sobra**
+  ("2 rolos" de 15 kg com 3,2 kg de sobra baixam 26,8 kg), pela MESMA fila
+  da repartição (RN-123/RN-124) — então **nenhum rolo novo nasce**: a sobra
+  fica no último rolo aberto, que passa a ser "já começado" e **sai primeiro**
+  no corte seguinte, com o preço do quilo dele. Em branco ou zero, nada muda.
+  **Sobra igual ou maior que o que saiu dos rolos não é sobra** (nada teria
+  sido cortado): a linha diz em vermelho e nada viaja. A linha e a
+  conferência antes de registrar dizem a conta ("41,93 kg dos rolos − 3,20 kg
+  que voltam ao estoque"), e a sobra fica escrita nas observações do corte.
+  A conta é feita na tela, em gramas, e a porta do corte segue recebendo rolo
+  a rolo com a conferência de saldo de sempre — nenhuma regra nova no
+  servidor. Em kg o campo não aparece (os quilos digitados já são os usados).
+  **Limites ditos**: a sobra volta para o ROLO (não vira "sobra
+  reaproveitável" do estoque de sobras — para isso, o caminho do cartão do
+  corte); com rolos tratados como iguais (RN-124), o saldo de cada rolo do
+  sistema é conta, e o que bate com a balança é o total da cor; trocar tecido,
+  cor ou unidade apaga a sobra digitada; e não foi testado num celular de
+  verdade. Provado pelas rotas de verdade contra o Postgres local
+  (`scripts/e2e-enfesto-do-corte.ts`, bloco 7) e guardado em
+  `enfesto-do-corte.test.ts` (a conta) e `novo-corte-tecido-e-cor.test.tsx`
+  (a janela em jsdom).
 - **Produtos · RN-056 · Reajuste de preço em lote por CATEGORIA**
   (`lib/reajuste-preco.ts`, botão "Reajustar preço" na tela Produtos,
   15/09/2026): pedido do dono — a cliente queria mudar o preço de uma

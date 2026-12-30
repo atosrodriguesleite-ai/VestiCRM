@@ -185,6 +185,21 @@ export function kgDosRolos(cor: CorDoTecido, quantos: number): number | null {
 }
 
 /**
+ * A SOBRA PESADA VOLTA PARA O ESTOQUE (RN-125): "usei 2 rolos e sobraram
+ * 3,2 kg". O corte baixa os quilos dos rolos MENOS a sobra, pela mesma fila
+ * da repartição — então a sobra fica no último rolo aberto, que passa a ser
+ * "já começado" e sai primeiro no corte seguinte. Sobra em branco ou zero
+ * não muda nada; sobra negativa, ou igual/maior que o que saiu, não é sobra
+ * (nada teria sido cortado) e devolve null para a tela dizer.
+ */
+export function kgComSobra(kgTirado: number, sobrouKg: number): number | null {
+  if (!(kgTirado > 0)) return null;
+  if (!Number.isFinite(sobrouKg) || sobrouKg < 0) return null;
+  const mil = milesimos(kgTirado) - milesimos(sobrouKg);
+  return mil > 0 ? mil / 1000 : null;
+}
+
+/**
  * Os quilos de uma linha da nota divididos em N rolos IGUAIS: cada um em
  * gramas inteiros, e o ÚLTIMO leva o que falta para fechar no número da
  * nota — que pode ter 4 casas, e não é arredondado (achado da revisão: um
