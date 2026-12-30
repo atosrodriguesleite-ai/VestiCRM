@@ -2189,6 +2189,11 @@ model Order {
   /// não fato: o envio de verdade mora em `Shipping`.
   previsaoEnvioEm        DateTime?
   transportadoraPrevista String?
+  /// TRAVA DA COMPRA DA ETIQUETA (RN-016): carimbado enquanto uma compra
+  /// deste pedido fala com o Melhor Envio — duas abas não compram duas
+  /// etiquetas. Solto ao gravar a etiqueta; esquecido, vence sozinho
+  /// (`lib/envios/trava-da-compra.ts`).
+  etiquetaCompraEm       DateTime?
   /// CRÉDITO DE TROCA abatido neste pedido (RN-074): sai do livro
   /// `CustomerCredit` da cliente e REDUZ o valor vendido (é desconto, não
   /// pagamento — o dinheiro já tinha voltado para ela na troca).

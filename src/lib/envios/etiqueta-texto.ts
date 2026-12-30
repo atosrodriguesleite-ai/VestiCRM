@@ -70,3 +70,57 @@ export function observacaoDaEtiqueta(
 export function recusaPedeXmlDaNota(mensagem: string): boolean {
   return /\bxml\b/i.test(mensagem) && /nota|nf-?e|invoice/i.test(mensagem);
 }
+
+/**
+ * A recusa do Melhor Envio quando JÁ EXISTE no carrinho da conta um envio
+ * com a mesma chave de NF-e: "Esta chave de NF-e já está em outro item do seu
+ * carrinho. Remova o envio duplicado ou informe uma nova chave."
+ *
+ * Relato do dono (30/12/2026): a nota estava certa — o que sobrou foi o
+ * envio de uma tentativa anterior que entrou no carrinho e não foi paga (o
+ * Melhor Envio demorou mais que o nosso teto, ou o pagamento falhou e a
+ * retirada do carrinho também). A tela mandava conferir o CNPJ.
+ */
+export function recusaChaveJaNoCarrinho(mensagem: string): boolean {
+  // as TRÊS coisas: fala do carrinho, fala da nota e diz que ela JÁ ESTÁ lá.
+  // Só "carrinho" + "nota" trocaria a mensagem de outra recusa qualquer
+  return (
+    /\bcarrinho\b|\bcart\b/i.test(mensagem) &&
+    /\bchave\b|\bnf-?e\b|\bnota fiscal\b|\binvoice\b/i.test(mensagem) &&
+    /j[aá] est[aá]|duplicad|already|duplicate/i.test(mensagem)
+  );
+}
+
+/**
+ * Os ids dos itens do carrinho do Melhor Envio que carregam ESTA chave de
+ * nota. A resposta da lista pode vir como lista solta ou paginada
+ * (`{ data: [...] }`), e o lugar da chave dentro do item não é garantido
+ * pela documentação que conseguimos ler — então a chave é procurada no item
+ * INTEIRO (44 dígitos não aparecem por acaso). Item sem id não entra.
+ */
+export function itensDoCarrinhoComAChave(resposta: unknown, chave: string): string[] {
+  if (!/^\d{44}$/.test(chave)) return [];
+  const r = resposta as { data?: unknown } | unknown[] | null;
+  const lista: unknown[] = Array.isArray(r)
+    ? r
+    : r && Array.isArray((r as { data?: unknown }).data)
+      ? ((r as { data: unknown[] }).data)
+      : [];
+  const ids: string[] = [];
+  for (const item of lista) {
+    const { id, status } = (item ?? {}) as { id?: unknown; status?: unknown };
+    if (typeof id !== "string" || !id) continue;
+    // item de carrinho é envio PENDENTE. Se a lista disser a situação e ela
+    // for outra (pago, liberado, postado), não é sobra: não se toca
+    if (typeof status === "string" && status.trim() && !/^pending$/i.test(status.trim()))
+      continue;
+    let texto = "";
+    try {
+      texto = JSON.stringify(item);
+    } catch {
+      continue;
+    }
+    if (texto.includes(chave) && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
