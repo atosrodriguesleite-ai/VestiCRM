@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireProducao, producaoErro } from "@/lib/producao-auth";
 import { calcularEnfestoRolos } from "@/lib/producao";
+import { TETO_DE_ROLOS } from "@/lib/producao/tecido-do-corte";
 
 /**
  * Criação do corte MULTI-ROLO: o corte sempre pode ter vários rolos (várias
@@ -18,7 +19,9 @@ const schema = z.object({
         kg: z.number().positive().max(10000),
       })
     )
-    .max(15)
+    // a tela reparte os quilos de cada cor nos rolos dela (RN-123): um
+    // corte de várias cores passa fácil de 15 rolos
+    .max(TETO_DE_ROLOS)
     .default([]),
   // sobras usadas como matéria-prima (consumidas inteiras — genealogia:
   // rolo → corte → sobra → corte novo, com custo herdado do rolo original)

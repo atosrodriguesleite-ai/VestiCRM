@@ -4550,6 +4550,74 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   **não com o arquivo XML de verdade do fornecedor**. Provado contra o
   Postgres local (`scripts/e2e-nota-de-tecido.ts`, 46 conferências) e
   guardado em `nota-de-tecido.test.ts`.
+  **RN-123 · NO CORTE SE ESCOLHE O TECIDO E A COR, NÃO O ROLO — E A NOTA NÃO
+  CRIA UM TECIDO POR COR** (`lib/producao/tecido-do-corte.ts` pura,
+  `lib/producao/juntar-tecidos.ts`, `nomesDoMesmoArtigo`/`nomeEmComum` em
+  `lib/producao/nota-de-tecido-regra.ts`, rota
+  `/api/producao/tecidos/juntar`, janela "Novo corte" em
+  `producao/cortes/cortes-view.tsx`, botão "Juntar tecidos" em
+  `producao/configuracoes/juntar-tecidos.tsx`, 30/12/2026): relato do dono
+  com o print da janela de Novo corte — a lista era um ROLO por linha, com o
+  nome inteiro do fornecedor e o peso ("VIVA LIGHT LISO TECIDOS DE MALHA
+  OHANA PAC — Azul Céu · 28,27 kg disp."), e doze cores do MESMO tecido
+  apareciam como doze tecidos: *"quero selecionar o modelo do tecido e a
+  cor; o quilo é irrelevante, varia sempre, e deve manter o mesmo tecido"*.
+  Eram dois defeitos: a tela escolhia rolo, e a nota (RN-122) criava um
+  tecido por cor, porque o fornecedor escreve a cor DELE dentro do nome do
+  produto e o nome sugerido só tirava a cor escrita como a loja escreve.
+  Quatro réguas: (1) **a janela escolhe TECIDO e depois COR**
+  (`tecidosComSaldo`: os rolos com saldo agrupados por tecido e, dentro
+  dele, por cor — acento, caixa e espaço não fazem duas cores); nenhuma
+  opção mostra peso de rolo, e o que há da cor (a SOMA dos rolos) é dito à
+  parte, em letra miúda; (2) **os quilos do corte continuam sendo
+  digitados** (é o que baixa o estoque de tecido e dá o custo do corte) e
+  são **repartidos nos rolos da cor, do mais antigo para o mais novo**
+  (`repartirNosRolos`, em gramas, a soma fecha exata; a mesma cor em duas
+  linhas é somada antes, `rolosDoCorte`) — a porta do corte segue recebendo
+  rolo a rolo, com a conferência de saldo de sempre, e **cada peça continua
+  pagando o preço do rolo que a cobriu**; pedir mais do que há não sai da
+  tela, e a frase diz quanto há; "tudo" põe o que há da cor, até o grama;
+  (3) **a nota sugere UM nome para as linhas do mesmo artigo**
+  (`nomesDoMesmoArtigo`): mesma largura, gramatura e composição — as três
+  LIDAS da descrição — e o mesmo começo de nome (pelo menos duas palavras)
+  ganham o começo em comum como nome ("VIVA LIGHT LISO"), e como linhas com
+  o mesmo nome viram um tecido, a nota cria um tecido com uma cor em cada
+  linha; a linha reconhecida (pelo código ou pelo nome) fica fora, e sem a
+  ficha lida nada é juntado; (4) **"Juntar tecidos"** conserta o que já
+  nasceu separado: a pessoa marca os que são o mesmo tecido e diz o nome
+  (sugerido pelo começo em comum); os rolos e a memória do fornecedor
+  (RN-122) vão para o primeiro marcado, os outros são apagados **só depois
+  de vazios**, tudo numa transação conferida pela loja da sessão (RN-013 —
+  tecido de outra loja na lista recusa tudo), com registro na Central de
+  Comunicação (`producao.tecidos-juntados`). Nenhum rolo muda de cor, peso,
+  preço ou nota, e o corte já feito segue apontando para o mesmo rolo.
+  **Seis achados da revisão**: juntar **TRAVA os tecidos** (`FOR UPDATE`)
+  — o rolo de uma nota lançada no mesmo instante esperava a contagem e era
+  apagado em cascata com o tecido; travado, o lançamento espera e falha, e
+  nenhum rolo gravado some; juntar **recusa o nome de outro tecido** fora
+  dos marcados (dois tecidos com o mesmo nome são indistinguíveis no
+  corte); a porta do corte passou a aceitar até 60 rolos (`TETO_DE_ROLOS` —
+  a repartição passa fácil dos 15 de antes) e a tela diz quando o corte
+  passaria disso; a recusa por falta de saldo **recarrega os saldos** da
+  janela (sem isso a nova tentativa pedia do mesmo rolo); rolo com menos de
+  1 grama é resto de conta, não tecido, e a cor não aparece com "0,00 kg";
+  e **a linha DIZ de quais rolos o corte sai** quando passa por mais de um
+  (`deOndeSai`: "Sai de 2 rolos: 10,00 kg do NF 555841 + 2,50 kg do NF
+  556000") — dois lotes da mesma cor podem ter tons diferentes.
+  **Limites ditos**: não dá mais para escolher QUAL rolo cortar — o sistema
+  baixa sempre do mais antigo, então o saldo por rolo pode não bater com o
+  rolo que está na mesa (o total da cor bate); a ficha que fica (largura,
+  rendimento) é a do primeiro marcado — a janela avisa quando os marcados diferem; juntar não tem
+  desfazer; dois artigos diferentes com a MESMA largura, gramatura e
+  composição e o mesmo começo de nome receberiam o mesmo nome sugerido (o
+  nome aparece na tela e é editável); nota de uma linha só não tem com o
+  que comparar e segue com o nome inteiro; a calculadora de kg pelo risco
+  usa o rendimento do TECIDO (como antes) e compara com a soma da cor; a
+  sobra do corte guarda o nome que o tecido tinha naquele dia; e a tela foi
+  testada em jsdom, não num celular. Provado contra o Postgres local
+  (`scripts/e2e-tecido-do-corte.ts`, 26 conferências) e guardado em
+  `tecido-do-corte.test.ts` (a regra) e `novo-corte-tecido-e-cor.test.tsx`
+  (a janela).
 - **Produtos · RN-056 · Reajuste de preço em lote por CATEGORIA**
   (`lib/reajuste-preco.ts`, botão "Reajustar preço" na tela Produtos,
   15/09/2026): pedido do dono — a cliente queria mudar o preço de uma

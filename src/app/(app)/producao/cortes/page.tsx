@@ -141,6 +141,9 @@ export default async function CortesPage() {
 
   const rollOptions: RollOption[] = rolls.map((r) => ({
     id: r.id,
+    fabricId: r.fabricId,
+    arrivedAt: r.arrivedAt.toISOString(),
+    lotCode: r.lotCode,
     fabricName: r.fabric.name,
     color: r.color,
     remainingKg: r.remainingKg,

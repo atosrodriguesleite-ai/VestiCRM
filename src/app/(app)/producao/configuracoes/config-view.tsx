@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, Pencil, Plus, Shirt, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui";
 import { BotaoDaNotaDeTecido, NotasLancadas, type NotaLancada } from "./nota-de-tecido";
+import { BotaoDeJuntarTecidos } from "./juntar-tecidos";
 
 export type Ajustes = {
   tables: { name: string; lengthM: number }[];
@@ -208,6 +209,7 @@ function Tecidos({ tecidos, notas }: { tecidos: TecidoRow[]; notas: NotaLancada[
         </h2>
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <BotaoDaNotaDeTecido />
+          <BotaoDeJuntarTecidos tecidos={tecidos} />
           <button
             onClick={() => setForm(!form)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 hover:border-brand-300 text-gray-600 text-xs font-medium px-3 py-2 transition"

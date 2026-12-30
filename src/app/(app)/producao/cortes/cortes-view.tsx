@@ -8,7 +8,7 @@
  * Pensado pra celular: quem registra está do lado da mesa de corte.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Portal } from "@/components/portal";
 import { useRouter } from "next/navigation";
 import {
@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Card, EmptyState } from "@/components/ui";
 import { extrasTemFaccao } from "@/lib/producao-faccao";
+import { TETO_DE_ROLOS, deOndeSai, kgBR, rolosDoCorte, tecidosComSaldo } from "@/lib/producao/tecido-do-corte";
 
 export type ProdSettings = {
   tables: { name: string; lengthM: number }[];
@@ -33,6 +34,11 @@ export type ProdSettings = {
 
 export type RollOption = {
   id: string;
+  fabricId: string;
+  /** quando o rolo chegou (ISO): o mais antigo sai primeiro */
+  arrivedAt: string;
+  /** lote/nota do rolo, para dizer de onde o corte sai */
+  lotCode?: string | null;
   fabricName: string;
   color: string;
   remainingKg: number;
@@ -89,8 +95,15 @@ export type CorteRow = {
   wasteKg: number | null;
 };
 
-/** Linha do formulário de rolos: qual rolo e quantos kg vão pro corte. */
+/**
+ * Linha da calculadora: `rollId` é a chave do par TECIDO × COR (RN-123 — no
+ * corte se escolhe o tecido e a cor; os rolos são repartidos por baixo).
+ */
 type LinhaRolo = { rollId: string; kg: string };
+/** Linha do formulário: tecido, cor (a chave do par) e quantos kg vão pro corte. */
+type LinhaTecido = { fabricId: string; chave: string; kg: string };
+/** o que a calculadora e o enfesto precisam saber de um par tecido × cor */
+type ParTecidoCor = Pick<RollOption, "id" | "fabricName" | "color" | "remainingKg" | "yieldMPerKg" | "widthM">;
 
 /** Linha do formulário: um modelo/SKU produzido, com peso unitário opcional. */
 type LinhaModelo = { name: string; color: string; size: string; pieces: string; pieceWeightG: string };
@@ -248,9 +261,29 @@ function NovoCorteModal({
 }) {
   const [sobrasSel, setSobrasSel] = useState<string[]>([]);
   const router = useRouter();
-  const [linhasRolo, setLinhasRolo] = useState<{ rollId: string; kg: string }[]>([
-    { rollId: rolls[0]?.id ?? "", kg: "" },
-  ]);
+  // RN-123: escolhe-se o TECIDO e a COR; o peso de cada rolo não identifica nada
+  const tecidos = useMemo(() => tecidosComSaldo(rolls), [rolls]);
+  const pares = useMemo<ParTecidoCor[]>(
+    () =>
+      tecidos.flatMap((t) =>
+        t.cores.map((c) => ({
+          id: c.chave,
+          fabricName: t.fabricName,
+          color: c.color,
+          remainingKg: c.remainingKg,
+          yieldMPerKg: t.yieldMPerKg,
+          widthM: t.widthM,
+        }))
+      ),
+    [tecidos]
+  );
+  const linhaNova = (fabricId?: string): LinhaTecido => {
+    const t = tecidos.find((x) => x.fabricId === fabricId) ?? tecidos[0];
+    return { fabricId: t?.fabricId ?? "", chave: t?.cores[0]?.chave ?? "", kg: "" };
+  };
+  const [linhasTecido, setLinhasTecido] = useState<LinhaTecido[]>(() => [linhaNova()]);
+  const mudarLinha = (i: number, muda: Partial<LinhaTecido>) =>
+    setLinhasTecido((ls) => ls.map((x, k) => (k === i ? { ...x, ...muda } : x)));
   const [mesa, setMesa] = useState(settings.tables[0]?.name ?? "");
   const [mesaM, setMesaM] = useState(
     settings.tables[0] ? String(settings.tables[0].lengthM) : ""
@@ -266,9 +299,9 @@ function NovoCorteModal({
 
   const mesaNum = parseFloat(mesaM.replace(",", "."));
   // enfesto ao vivo: soma os metros de cada rolo pelo rendimento do tecido
-  const rolosValidos = linhasRolo
-    .map((l) => ({ roll: rolls.find((r) => r.id === l.rollId), kg: parseFloat(l.kg.replace(",", ".")) }))
-    .filter((x): x is { roll: RollOption; kg: number } => Boolean(x.roll) && x.kg > 0);
+  const rolosValidos = linhasTecido
+    .map((l) => ({ roll: pares.find((r) => r.id === l.chave), kg: parseFloat(l.kg.replace(",", ".")) }))
+    .filter((x): x is { roll: ParTecidoCor; kg: number } => Boolean(x.roll) && x.kg > 0);
   const sobrasEscolhidas = sobras.filter((x) => sobrasSel.includes(x.id));
   const kgTotal =
     rolosValidos.reduce((a, x) => a + x.kg, 0) +
@@ -280,13 +313,33 @@ function NovoCorteModal({
 
   async function salvar() {
     if (rolosValidos.length === 0 && sobrasEscolhidas.length === 0) return;
+    // os quilos de cada cor são repartidos nos rolos dela, do mais antigo
+    // para o mais novo — a porta do corte segue recebendo rolo a rolo
+    const repartido = rolosDoCorte(
+      tecidos,
+      linhasTecido.map((l) => ({
+        fabricId: l.fabricId,
+        color: pares.find((p) => p.id === l.chave)?.color ?? "",
+        kg: parseFloat(l.kg.replace(",", ".")),
+      }))
+    );
+    if (!repartido.ok) {
+      setErro(repartido.frase);
+      return;
+    }
+    if (repartido.rolos.length > TETO_DE_ROLOS) {
+      setErro(
+        `Este corte passaria por ${repartido.rolos.length} rolos, e o limite é ${TETO_DE_ROLOS}. Divida em dois cortes.`
+      );
+      return;
+    }
     setSalvando(true);
     setErro("");
     const res = await fetch("/api/producao/cortes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        rolos: rolosValidos.map((x) => ({ rollId: x.roll.id, kg: x.kg })),
+        rolos: repartido.rolos,
         sobras: sobrasSel.map((id) => ({ scrapId: id })),
         tableName: mesa || null,
         tableLengthM: mesaNum > 0 ? mesaNum : null,
@@ -304,6 +357,10 @@ function NovoCorteModal({
     } else {
       const d = await res.json().catch(() => ({}));
       setErro(d.error ?? "Não foi possível criar o corte.");
+      // faltou saldo: alguém cortou no meio. Os saldos da janela são os da
+      // abertura da página — sem recarregar, a nova tentativa pediria do
+      // mesmo rolo de novo (achado da revisão)
+      if (res.status === 409) router.refresh();
     }
   }
 
@@ -312,65 +369,89 @@ function NovoCorteModal({
       <div className="space-y-3">
         <div>
           <p className="block text-xs font-medium text-gray-600 mb-1">
-            Rolos do corte (cores enfestadas juntas)
+            Tecido e cor do corte (cores enfestadas juntas)
           </p>
-          <div className="space-y-1.5">
-            {linhasRolo.map((l, i) => (
-              <div key={i} className="grid grid-cols-[1fr_72px_auto_20px] gap-1.5 items-center">
-                <select
-                  value={l.rollId}
-                  onChange={(e) =>
-                    setLinhasRolo(linhasRolo.map((x, k) => (k === i ? { ...x, rollId: e.target.value } : x)))
-                  }
-                  className={inputCls}
-                >
-                  {rolls.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.fabricName} — {r.color} · {r.remainingKg.toFixed(2).replace(".", ",")} kg disp.
-                    </option>
-                  ))}
-                </select>
-                <input
-                  value={l.kg}
-                  onChange={(e) =>
-                    setLinhasRolo(linhasRolo.map((x, k) => (k === i ? { ...x, kg: e.target.value } : x)))
-                  }
-                  inputMode="decimal"
-                  placeholder="kg"
-                  className={inputCls}
-                />
-                <button
-                  onClick={() => {
-                    const r = rolls.find((x) => x.id === l.rollId);
-                    if (!r) return;
-                    setLinhasRolo(
-                      linhasRolo.map((x, k) =>
-                        k === i ? { ...x, kg: r.remainingKg.toFixed(2).replace(".", ",") } : x
-                      )
-                    );
-                  }}
-                  className="text-[11px] text-brand-600 font-medium underline underline-offset-2 whitespace-nowrap px-0.5"
-                  title="Destinar o rolo inteiro a este corte"
-                >
-                  tudo
-                </button>
-                <button
-                  onClick={() => setLinhasRolo(linhasRolo.filter((_, k) => k !== i))}
-                  disabled={linhasRolo.length === 1}
-                  className="text-gray-300 hover:text-rose-500 disabled:opacity-30"
-                  title="Remover rolo"
-                >
-                  <X className="size-4 mx-auto" />
-                </button>
-              </div>
-            ))}
+          <div className="space-y-2">
+            {linhasTecido.map((l, i) => {
+              const t = tecidos.find((x) => x.fabricId === l.fabricId);
+              const cor = t?.cores.find((c) => c.chave === l.chave);
+              return (
+                <div key={i} className="space-y-1">
+                  <select
+                    aria-label="Tecido"
+                    value={l.fabricId}
+                    onChange={(e) => {
+                      const novo = tecidos.find((x) => x.fabricId === e.target.value);
+                      mudarLinha(i, { fabricId: e.target.value, chave: novo?.cores[0]?.chave ?? "", kg: "" });
+                    }}
+                    className={inputCls}
+                  >
+                    {tecidos.map((x) => (
+                      <option key={x.fabricId} value={x.fabricId}>
+                        {x.fabricName}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-[1fr_72px_auto_20px] gap-1.5 items-center">
+                    <select
+                      aria-label="Cor"
+                      value={l.chave}
+                      onChange={(e) => mudarLinha(i, { chave: e.target.value, kg: "" })}
+                      className={inputCls}
+                    >
+                      {(t?.cores ?? []).map((c) => (
+                        <option key={c.chave} value={c.chave}>
+                          {c.color}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="Quilos"
+                      value={l.kg}
+                      onChange={(e) => mudarLinha(i, { kg: e.target.value })}
+                      inputMode="decimal"
+                      placeholder="kg"
+                      className={inputCls}
+                    />
+                    <button
+                      onClick={() => {
+                        // o número exato (até o grama): arredondar para cima pediria mais do que há
+                        if (cor) mudarLinha(i, { kg: String(cor.remainingKg).replace(".", ",") });
+                      }}
+                      className="text-[11px] text-brand-600 font-medium underline underline-offset-2 whitespace-nowrap px-0.5"
+                      title="Destinar a este corte tudo o que há desta cor"
+                    >
+                      tudo
+                    </button>
+                    <button
+                      onClick={() => setLinhasTecido(linhasTecido.filter((_, k) => k !== i))}
+                      disabled={linhasTecido.length === 1}
+                      className="text-gray-300 hover:text-rose-500 disabled:opacity-30"
+                      title="Remover esta cor"
+                    >
+                      <X className="size-4 mx-auto" />
+                    </button>
+                  </div>
+                  {cor && (
+                    <p className="text-[11px] text-gray-400">{kgBR(cor.remainingKg)} kg em estoque</p>
+                  )}
+                  {cor && deOndeSai(cor, parseFloat(l.kg.replace(",", "."))) && (
+                    <p className="text-[11px] text-amber-700">
+                      {deOndeSai(cor, parseFloat(l.kg.replace(",", ".")))}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <div className="mt-1.5 flex items-center gap-3 flex-wrap">
             <button
-              onClick={() => setLinhasRolo([...linhasRolo, { rollId: rolls[0]?.id ?? "", kg: "" }])}
+              onClick={() =>
+                setLinhasTecido([...linhasTecido, linhaNova(linhasTecido[linhasTecido.length - 1]?.fabricId)])
+              }
               className="text-xs text-brand-600 font-medium underline underline-offset-2"
             >
-              + outra cor/rolo neste corte
+              + outra cor neste corte
             </button>
             {rolls.length > 0 && (
               <button
@@ -384,11 +465,11 @@ function NovoCorteModal({
 
           {calc && rolls.length > 0 && (
             <CalculadoraKg
-              linhas={linhasRolo}
-              rolls={rolls}
+              linhas={linhasTecido.map((l) => ({ rollId: l.chave, kg: l.kg }))}
+              rolls={pares}
               mesaM={mesaNum > 0 ? mesaNum : null}
               onAplicar={(kgPorLinha, planName) => {
-                setLinhasRolo((ls) =>
+                setLinhasTecido((ls) =>
                   ls.map((x, i) =>
                     kgPorLinha[i] != null
                       ? { ...x, kg: kgPorLinha[i]!.toFixed(2).replace(".", ",") }
@@ -403,7 +484,7 @@ function NovoCorteModal({
           )}
           {rolls.length === 0 && (
             <p className="text-[11px] text-amber-700">
-              Nenhum rolo com saldo — cadastre em Configurações.
+              Nenhum tecido com saldo — lance a nota ou cadastre em Configurações.
             </p>
           )}
           {sobras.length > 0 && (
@@ -524,7 +605,7 @@ function NovoCorteModal({
 
         {kgTotal > 0 && (
           <div className="rounded-xl bg-brand-50 border border-brand-100 p-3 text-sm text-brand-800">
-            <b>{fmtKg(kgTotal)}</b> em {rolosValidos.length} rolo{rolosValidos.length === 1 ? "" : "s"} ={" "}
+            <b>{fmtKg(kgTotal)}</b> em {rolosValidos.length} {rolosValidos.length === 1 ? "cor" : "cores"} ={" "}
             <b>{fmtM(metros)}</b>
             {mesaNum > 0 && (
               <>
@@ -580,7 +661,7 @@ function CalculadoraKg({
   onFechar,
 }: {
   linhas: LinhaRolo[];
-  rolls: RollOption[];
+  rolls: ParTecidoCor[];
   mesaM: number | null;
   onAplicar: (kgPorLinha: (number | null)[], planName?: string) => void;
   onFechar: () => void;
@@ -673,7 +754,7 @@ function CalculadoraKg({
     if (!c) continue;
     if (c.kg > c.roll.remainingKg + 0.001)
       avisos.push(
-        `${c.roll.color}: precisa de ${c.kg.toFixed(2).replace(".", ",")} kg e o rolo tem ${c.roll.remainingKg.toFixed(2).replace(".", ",")} kg.`
+        `${c.roll.color}: precisa de ${c.kg.toFixed(2).replace(".", ",")} kg e há ${c.roll.remainingKg.toFixed(2).replace(".", ",")} kg em estoque.`
       );
   }
   const larguraPlano = riscos[0]?.larguraM;
@@ -682,7 +763,7 @@ function CalculadoraKg({
   );
   if (larguraDif && larguraPlano)
     avisos.push(
-      `O plano foi feito com tecido de ${larguraPlano.toLocaleString("pt-BR")} m e este rolo tem ${larguraDif.roll.widthM.toLocaleString("pt-BR")} m de largura.`
+      `O plano foi feito com tecido de ${larguraPlano.toLocaleString("pt-BR")} m e este tecido tem ${larguraDif.roll.widthM.toLocaleString("pt-BR")} m de largura.`
     );
 
   return (

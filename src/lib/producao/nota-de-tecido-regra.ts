@@ -303,6 +303,48 @@ export function fichaDaDescricao(descricao: string, cor: string): FichaSugerida 
   };
 }
 
+/**
+ * O NOME QUE VÁRIAS LINHAS TÊM EM COMUM: as palavras iguais do COMEÇO.
+ * "VIVA LIGHT LISO … OHANA PAC" e "VIVA LIGHT LISO CACTO PAC …" → "VIVA
+ * LIGHT LISO". Precisa de pelo menos duas palavras iguais e uma delas de
+ * verdade (não só número); senão não há nome em comum.
+ */
+export function nomeEmComum(nomes: string[]): string | null {
+  const listas = nomes.map((n) => n.trim().split(/\s+/).filter(Boolean));
+  if (listas.length < 2 || listas.some((l) => l.length === 0)) return null;
+  let n = 0;
+  while (listas.every((l) => n < l.length && limpo(l[n]) === limpo(listas[0][n]) && limpo(l[n]) !== "")) n++;
+  const comum = listas[0].slice(0, n);
+  if (comum.length < 2 || !comum.some((p) => /[a-z]{3,}/.test(limpo(p)))) return null;
+  return comum.join(" ").slice(0, 80);
+}
+
+/**
+ * UM TECIDO, VÁRIAS CORES (RN-123): o fornecedor escreve a cor dentro do
+ * nome do produto, com nomes dele ("OHANA", "RUBY WINE"), e cada linha da
+ * nota sugeria um tecido novo diferente. As linhas com a MESMA largura,
+ * gramatura e composição (as três lidas da descrição) e o mesmo começo de
+ * nome são o mesmo artigo: o nome sugerido passa a ser o começo em comum,
+ * e, como linhas com o mesmo nome viram UM tecido, a nota cria um tecido
+ * com uma cor em cada linha. Devolve o nome novo por linha, ou nulo onde o
+ * nome fica como está.
+ */
+export function nomesDoMesmoArtigo(fichas: FichaSugerida[]): (string | null)[] {
+  const grupos = new Map<string, number[]>();
+  fichas.forEach((f, i) => {
+    if (f.widthM == null || f.grammage == null || !f.composition) return;
+    const chave = `${f.widthM}|${f.grammage}|${limpo(f.composition)}`;
+    grupos.set(chave, [...(grupos.get(chave) ?? []), i]);
+  });
+  const nomes: (string | null)[] = fichas.map(() => null);
+  for (const indices of grupos.values()) {
+    if (indices.length < 2) continue;
+    const comum = nomeEmComum(indices.map((i) => fichas[i].name));
+    if (comum) for (const i of indices) nomes[i] = comum;
+  }
+  return nomes;
+}
+
 /** `description` é como o fornecedor escreveu a linha quando ela foi lançada */
 export type Memoria = { productCode: string; fabricId: string; color: string; description?: string };
 

@@ -16,6 +16,7 @@ import {
   limpo,
   precoPorKg,
   sugerirLinha,
+  nomesDoMesmoArtigo,
   type ItemDaNota,
   type NotaDeTecido,
   type Sugestao,
@@ -95,15 +96,24 @@ export async function previaDaNota(
           (n) => Math.abs(n.rolls.reduce((a, r) => a + r.weightKg, 0) - quilos) < 0.005
         )
       : undefined;
+  const sugestoes = itens.map((i) => sugerirLinha(i, memorias, tecidos, cores));
+  // um tecido, várias cores (RN-123): as linhas do mesmo artigo ganham o
+  // MESMO nome sugerido — o reconhecido (pelo código ou pelo nome) fica fora
+  const novas = sugestoes
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => s.origem !== "lembrado" && s.origem !== "pelo-nome");
+  nomesDoMesmoArtigo(novas.map(({ s }) => s.ficha)).forEach((nome, k) => {
+    if (nome) novas[k].s.ficha = { ...novas[k].s.ficha, name: nome };
+  });
   return {
     ok: true,
     previa: {
       nota,
       jaLancada: ja ? { em: ja.createdAt.toISOString(), por: ja.createdBy } : null,
       parecidaCom: gemea ? { numero: gemea.numero, em: gemea.createdAt.toISOString() } : null,
-      itens: itens.map((i) => ({
+      itens: itens.map((i, k) => ({
         ...i,
-        sugestao: sugerirLinha(i, memorias, tecidos, cores),
+        sugestao: sugestoes[k],
         precoPorKg: i.emKg ? precoPorKg(i.valorTotal, i.quantidade) : null,
       })),
       tecidos: tecidos.filter((t) => t.active).map((t) => ({ id: t.id, name: t.name })),
