@@ -18,6 +18,7 @@ import {
 } from "@/lib/melhorenvio";
 import { aplicarRastreio, novoCodigoPublico } from "@/lib/rastreio";
 import { normalizarPrazoDias } from "@/lib/envios/painel";
+import { tomarTravaDaCompra, soltarTravaDaCompra } from "@/lib/envios/trava-da-compra";
 import {
   lerMedidasPorCategoria,
   montarPacote,
@@ -39,7 +40,11 @@ import {
 // confirmar a nota + 5 no Melhor Envio). Timeout curto aqui é perigoso: se
 // estourar DEPOIS do checkout, o saldo já saiu e o retry compraria outra
 // etiqueta — a folga existe para o `upsert` sempre alcançar o meOrderId.
-export const maxDuration = 60;
+// a compra pode somar mais de dez idas de até 15 s ao Melhor Envio (carrinho,
+// listar e limpar a sobra, carrinho de novo, XML da nota, carrinho, pagar,
+// gerar, imprimir): cortada depois do pagamento, a etiqueta ficaria paga sem
+// registro aqui. A trava da compra (`MS_DA_TRAVA`) é MAIOR que este teto
+export const maxDuration = 300;
 
 async function carregarPedido(user: SessionUser, orderId: string) {
   const userCompanyId = user.companyId;
@@ -333,6 +338,28 @@ export async function POST(
         );
       }
 
+      // UMA COMPRA POR VEZ: duas abas (ou duas pessoas) comprando a etiqueta
+      // do mesmo pedido pagariam duas. Com a trava na mão, a situação é
+      // RELIDA — o pedido carregado lá em cima pode ser de antes de a outra
+      // compra gravar a etiqueta dela.
+      if (!(await tomarTravaDaCompra(order.id, user.companyId)))
+        return NextResponse.json(
+          {
+            error:
+              "Outra compra da etiqueta deste pedido está em andamento. Espere um minuto e recarregue a página — nada foi cobrado por este clique.",
+          },
+          { status: 409 }
+        );
+      try {
+      const agora = await db.shipping.findUnique({
+        where: { orderId: order.id },
+        select: { meOrderId: true, meStatus: true },
+      });
+      if (agora?.meOrderId && agora.meStatus !== "CANCELADO")
+        return NextResponse.json(
+          { error: "Este pedido já tem uma etiqueta comprada." },
+          { status: 409 }
+        );
       const r = await meBuyShipment({
         companyId: user.companyId,
         serviceId: parsed.data.serviceId,
@@ -487,6 +514,9 @@ export async function POST(
         },
       });
       return NextResponse.json({ shipping: ship });
+      } finally {
+        await soltarTravaDaCompra(order.id);
+      }
     }
 
     // RETOMAR: etiqueta paga que não gerou (status GERANDO) — regenera sem

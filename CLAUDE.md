@@ -6092,6 +6092,43 @@ prisma/schema.prisma   modelo de dados (comentado em PT-BR)
   (o XML como texto) e onde o `reminder` aparece impresso foram lidos em
   resumos de busca, não testados contra a API de verdade; a primeira compra
   é a prova, e a recusa volta inteira na tela.
+  **A nota que já está no CARRINHO do Melhor Envio** (30/12/2026, relato do
+  dono com o print: *"Esta chave de NF-e já está em outro item do seu
+  carrinho"*, e a tela mandava conferir o CNPJ): a compra são dois passos —
+  pôr no carrinho e pagar —, e a tentativa que entra no carrinho e não é
+  paga (o Melhor Envio demorou mais que o teto de 15 s da chamada, ou o
+  pagamento falhou e a retirada do carrinho também) deixa uma SOBRA que
+  recusa toda compra seguinte daquela nota. Agora, nessa recusa
+  (`recusaChaveJaNoCarrinho`), o sistema lista o carrinho, tira o item que
+  carrega ESTA chave (`itensDoCarrinhoComAChave`: a chave é procurada no item
+  inteiro, lista solta ou paginada; o envio de outro pedido fica) e pede de
+  novo UMA vez. Duas trancas: item de carrinho é envio não pago, e o que
+  consta aqui como etiqueta comprada (`Shipping.meOrderId` não cancelado)
+  nunca é tirado — sem conseguir conferir no banco, nada é tirado. Não achou,
+  não tirou ou a recusa voltou: nada é pago e a frase diz o caminho (remover
+  no carrinho de melhorenvio.com.br, conferindo antes se a etiqueta não
+  consta paga lá), sem o conselho do CNPJ. A retirada depois de pagamento
+  recusado tenta duas vezes, e a rota passou a ter 300 s (a soma das idas ao
+  Melhor Envio passava de 60, e cortar depois do pagamento deixaria etiqueta
+  paga sem registro). **Quatro achados da revisão**: (1) **a compra da
+  etiqueta é UMA por pedido de cada vez** (`lib/envios/trava-da-compra.ts`,
+  `Order.etiquetaCompraEm`, tomada numa instrução condicionada no banco,
+  solta ao gravar a etiqueta, vence sozinha em 6 min — mais que o teto da
+  rota): sem ela, a segunda aba tiraria do carrinho o item que a primeira
+  acabou de criar e ainda ia pagar, e as duas pagariam; com a trava na mão a
+  etiqueta do pedido é RELIDA antes de comprar (vale também para a compra sem
+  nota, que nunca teve tranca contra duas abas); (2) item que a lista diz que
+  **não está pendente** (pago, liberado, postado) não é sobra e não é tocado;
+  (3) a recusa só é reconhecida com as TRÊS coisas — carrinho, nota e "já
+  está"/"duplicado" —, senão outra recusa qualquer que cite carrinho ganhava
+  a frase errada; (4) o teto de 300 s. **Limites ditos**: o formato da lista do carrinho
+  (`GET /me/cart`) não foi conferido na documentação nem contra a API de
+  verdade — se vier diferente, a limpeza não acha o item e cai na frase com o
+  caminho manual; e a compra SEM nota não tem essa recusa (o item esquecido
+  fica no carrinho de lá, sem atrapalhar). Guardado em
+  `etiqueta-chave-no-carrinho.test.ts` e `trava-da-compra.test.ts`, e provado
+  contra o Postgres local (`scripts/e2e-etiqueta-no-carrinho.ts`, com o Melhor
+  Envio de mentira: 8 compras ao mesmo tempo, uma trava).
   **RN-054 · A NATUREZA DE OPERAÇÃO DA NOTA SEGUE O DOCUMENTO DA CLIENTE**
   (`lib/nfe-natureza.ts`, 11/09/2026): relato do dono ao montar a integração do Bling — a natureza
   padrão da conta dele é *"Venda de mercadoria a não contribuinte"* e o

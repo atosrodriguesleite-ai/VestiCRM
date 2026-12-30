@@ -8,6 +8,8 @@ import {
   complementoDaEtiqueta,
   observacaoDaEtiqueta,
   recusaPedeXmlDaNota,
+  recusaChaveJaNoCarrinho,
+  itensDoCarrinhoComAChave,
 } from "./envios/etiqueta-texto";
 // tipos compartilhados com as TELAS moram fora daqui (ver melhorenvio-tipos.ts)
 import type { VolumePacote, MeQuote, MeRecusa } from "./melhorenvio-tipos";
@@ -628,6 +630,45 @@ export function opcoesFiscaisME(
 }
 
 /**
+ * Tira do carrinho do Melhor Envio os envios que carregam ESTA chave de nota
+ * e devolve quantos saíram. Só mexe em item de CARRINHO (ainda não pago), e
+ * nunca num envio que este sistema já registrou como comprado.
+ */
+async function tirarDoCarrinhoPelaChave(companyId: string, chave: string): Promise<number> {
+  const ids: string[] = [];
+  for (let pagina = 1; pagina <= 2; pagina++) {
+    const r = await meApi<{ last_page?: unknown }>(
+      companyId,
+      "GET",
+      pagina === 1 ? "/me/cart" : `/me/cart?page=${pagina}`
+    );
+    if (!r.ok) break;
+    for (const id of itensDoCarrinhoComAChave(r.data, chave)) if (!ids.includes(id)) ids.push(id);
+    const ultima = Number(r.data?.last_page ?? 1);
+    if (!Number.isFinite(ultima) || pagina >= ultima) break;
+  }
+  if (!ids.length) return 0;
+  // segunda tranca: envio que consta aqui como comprado não é sobra
+  const nossos = await db.shipping
+    .findMany({
+      where: { meOrderId: { in: ids } },
+      select: { meOrderId: true, meStatus: true },
+    })
+    .catch(() => null);
+  if (!nossos) return 0;
+  const comprados = new Set(
+    nossos.filter((s) => s.meStatus !== "CANCELADO").map((s) => s.meOrderId)
+  );
+  let tirados = 0;
+  for (const id of ids) {
+    if (comprados.has(id)) continue;
+    const d = await meApi(companyId, "DELETE", `/me/cart/${encodeURIComponent(id)}`);
+    if (d.ok) tirados++;
+  }
+  return tirados;
+}
+
+/**
  * Compra a etiqueta de UM envio: carrinho → pagamento (saldo da carteira ME
  * da loja) → gerar etiqueta → link de impressão.
  *
@@ -726,6 +767,21 @@ export async function meBuyShipment(input: {
   let cart = await pedirCarrinho(fiscal);
   let xmlAnexado = false;
 
+  // JÁ EXISTE no carrinho da conta um envio com esta chave de nota (sobra de
+  // uma tentativa que entrou no carrinho e não foi paga). Item de carrinho é
+  // envio NÃO pago: tiramos o que carrega esta chave e pedimos de novo — uma
+  // vez só. Não deu para tirar, a recusa volta dizendo o caminho.
+  if (!cart.ok && chave && recusaChaveJaNoCarrinho(meErro(cart.data, cart.status))) {
+    const tirados = await tirarDoCarrinhoPelaChave(input.companyId, chave);
+    if (tirados > 0) cart = await pedirCarrinho(fiscal);
+    if (!cart.ok && recusaChaveJaNoCarrinho(meErro(cart.data, cart.status)))
+      return {
+        ok: false,
+        error:
+          "Já existe no carrinho do Melhor Envio um envio com a nota deste pedido (sobra de uma tentativa anterior) e não deu para tirá-lo daqui. Entre em melhorenvio.com.br, abra o carrinho, remova esse envio e clique em Comprar etiqueta de novo. Antes, confira em Envios de lá se a etiqueta não aparece como já paga. Nada foi cobrado agora.",
+      };
+  }
+
   // A transportadora que exige o ARQUIVO XML da nota (a Azul, em envio
   // comercial) recusa só a chave. O carrinho recusado não criou nada (nada
   // foi cobrado), então buscamos o XML autorizado no Bling e pedimos de novo
@@ -783,8 +839,14 @@ export async function meBuyShipment(input: {
     { orders: [meOrderId] }
   );
   if (!checkout.ok) {
-    // desfaz o carrinho para não deixar lixo pendurado na conta da loja
-    await meApi(input.companyId, "DELETE", `/me/cart/${meOrderId}`).catch(() => {});
+    // desfaz o carrinho para não deixar lixo pendurado na conta da loja —
+    // com a nota, o item esquecido RECUSA a próxima compra ("chave já está
+    // no carrinho"); por isso a retirada tenta duas vezes
+    const tirou = await meApi(input.companyId, "DELETE", `/me/cart/${meOrderId}`).catch(
+      () => null
+    );
+    if (!tirou?.ok)
+      await meApi(input.companyId, "DELETE", `/me/cart/${meOrderId}`).catch(() => {});
     const msg = meErro(checkout.data, checkout.status);
     return {
       ok: false,
