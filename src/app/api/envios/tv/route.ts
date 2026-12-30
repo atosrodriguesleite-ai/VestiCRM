@@ -11,6 +11,8 @@ import { diaSP } from "@/lib/dia";
 import { placarDaTv } from "@/lib/envios/tv-regra";
 
 export const dynamic = "force-dynamic";
+// a carona da varredura de rastreio roda depois da resposta (até ~35 s)
+export const maxDuration = 60;
 
 /**
  * MODO TV DOS ENVIOS (RN-104): a porta LEVE que a tela cheia pede a cada

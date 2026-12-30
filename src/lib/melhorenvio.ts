@@ -875,34 +875,70 @@ export function dataDoMe(v?: string | null): Date | null {
  * cliente um dia de entrega errado. Com a data da transportadora, o que ela
  * vê é o que aconteceu.
  */
-export async function meTracking(
-  companyId: string,
-  meOrderId: string
-): Promise<{
+type RastreioDoMe = {
   tracking: string | null;
   status: string | null;
   postedAt: Date | null;
   deliveredAt: Date | null;
-} | null> {
-  const r = await meApi<
-    Record<
-      string,
-      {
-        tracking?: string | null;
-        status?: string;
-        posted_at?: string | null;
-        delivered_at?: string | null;
-      }
-    >
-  >(companyId, "POST", "/me/shipment/tracking", { orders: [meOrderId] });
-  const info = r.data?.[meOrderId];
-  if (!r.ok || !info) return null;
+};
+type RastreioCruDoMe = {
+  tracking?: string | null;
+  status?: string;
+  posted_at?: string | null;
+  delivered_at?: string | null;
+};
+
+function lerRastreioDoMe(info: RastreioCruDoMe): RastreioDoMe {
   return {
     tracking: info.tracking ?? null,
     status: info.status ?? null,
     postedAt: dataDoMe(info.posted_at),
     deliveredAt: dataDoMe(info.delivered_at),
   };
+}
+
+export async function meTracking(
+  companyId: string,
+  meOrderId: string
+): Promise<RastreioDoMe | null> {
+  const r = await meApi<Record<string, RastreioCruDoMe>>(
+    companyId,
+    "POST",
+    "/me/shipment/tracking",
+    { orders: [meOrderId] }
+  );
+  const info = r.data?.[meOrderId];
+  if (!r.ok || !info) return null;
+  return lerRastreioDoMe(info);
+}
+
+/**
+ * VÁRIOS envios da MESMA loja numa chamada só. A rota do Melhor Envio recebe
+ * uma LISTA (`orders`) e devolve um objeto por id — a varredura perguntava um
+ * por vez, e era isso que limitava a plataforma inteira a 120 consultas por
+ * hora (o pacote postado esperava horas pela vez dele).
+ *
+ * `null` = a chamada inteira falhou (quem chama pergunta um a um, como
+ * antes). Id que não veio na resposta fica fora do mapa.
+ */
+export async function meTrackingLote(
+  companyId: string,
+  meOrderIds: string[]
+): Promise<Map<string, RastreioDoMe> | null> {
+  if (meOrderIds.length === 0) return new Map();
+  const r = await meApi<Record<string, RastreioCruDoMe>>(
+    companyId,
+    "POST",
+    "/me/shipment/tracking",
+    { orders: meOrderIds }
+  );
+  if (!r.ok || !r.data || typeof r.data !== "object" || Array.isArray(r.data)) return null;
+  const mapa = new Map<string, RastreioDoMe>();
+  for (const id of meOrderIds) {
+    const info = r.data[id];
+    if (info && typeof info === "object") mapa.set(id, lerRastreioDoMe(info));
+  }
+  return mapa;
 }
 
 /**

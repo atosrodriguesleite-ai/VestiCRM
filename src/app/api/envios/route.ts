@@ -12,6 +12,8 @@ import { casaTexto, soDigitos } from "@/lib/busca";
 import { Prisma } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
+// a carona da varredura de rastreio roda depois da resposta (até ~35 s)
+export const maxDuration = 60;
 
 /** Quantos envios a lupa varre em memória (do mais recente para trás). */
 const TETO_DA_BUSCA = 20_000;

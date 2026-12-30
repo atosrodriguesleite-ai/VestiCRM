@@ -140,7 +140,9 @@ describe("varredura de carona (sem cron novo — regra do Vercel Hobby)", () => 
   });
   it("as consultas saem em lotes paralelos (em série estouravam o tempo)", () => {
     expect(lib).toContain("Promise.allSettled");
-    expect(lib).toContain("envios.slice(i, i + LOTE)");
+    expect(lib).toContain("chamadas.slice(i, i + LOTE)");
+    // e a rodada tem relógio: o comportamento está em rastreio-varredura.test.ts
+    expect(lib).toContain("MS_ORCAMENTO_DA_RODADA");
   });
   it("envio ENTREGUE cujo pedido ainda não sabe volta para a fila", () => {
     expect(lib).toContain('meStatus: "ENTREGUE"');

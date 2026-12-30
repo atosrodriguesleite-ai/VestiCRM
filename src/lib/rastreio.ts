@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { descartarSeparacaoAtiva, travarPedido } from "./etiquetas/separacao";
 import { saiuDaFila } from "./etiquetas/separacao-regra";
 import { db } from "./db";
-import { meTracking } from "./melhorenvio";
+import { meTracking, meTrackingLote } from "./melhorenvio";
 import { orderNumber, PAID_ORDER_STATUSES } from "./orders";
 import { atrasoDoEnvio, avisoDeAtraso, carimboDaPostagem, ondeAtrasado } from "./envios/painel";
 import { sendToUser } from "./push";
@@ -34,17 +34,75 @@ import { platformUrl } from "./site";
 /** Intervalo mínimo entre duas varreduras (trava global anti-corrida). */
 const VARREDURA_INTERVALO_MS = 20 * 60_000;
 /**
- * Quantos envios cada rodada consulta. As consultas saem em LOTES paralelos
- * (LOTE), senão 12 chamadas em série já estouravam o tempo da função — e a
- * rodada morria no meio com a trava de 20 min já queimada.
- * Conta de capacidade: 40 por rodada × 3 rodadas/h = 120/h para a plataforma
- * inteira; com revisita de 3h, sustenta ~360 envios em trânsito ao mesmo
- * tempo (antes eram ~108, e a fila atrasava dias com pouco volume).
+ * Quantos envios cada rodada consulta, e quantos vão em CADA chamada ao
+ * Melhor Envio (a rota de rastreio recebe uma lista de envios da mesma loja).
+ *
+ * Relato do dono (30/12/2026): pacote postado ontem e o pedido ainda em
+ * "Separação". A varredura perguntava UM envio por chamada, 40 por rodada:
+ * 120 por hora para a plataforma INTEIRA, e cada envio só era revisto de 3 em
+ * 3 horas — com as lojas crescendo, a fila passava disso e o "postado"
+ * esperava a vez. Agora são até 200 por rodada (600/h), em chamadas de 20.
  */
-const POR_RODADA = 40;
+const POR_RODADA = 200;
+export const POR_CHAMADA = 20;
+/** quantas chamadas ao Melhor Envio andam juntas */
 const LOTE = 5;
-/** Não reconsulta o mesmo envio antes disso. */
+/**
+ * Relógio da rodada: passou disso, não começa consulta nova (o que sobrou não
+ * é marcado e vai na frente na rodada seguinte). Quem dá a carona tem função
+ * de 60 s ou mais, e cada chamada pode levar 15 s.
+ */
+const MS_ORCAMENTO_DA_RODADA = 35_000;
+/**
+ * Não reconsulta o mesmo envio antes disso. São DUAS réguas: a etiqueta que
+ * ainda NÃO foi postada é a que faz o pedido sair de "Separação" para
+ * "Enviado" — é revista a cada 40 min; o pacote já na estrada só muda quando
+ * chega, e segue de 3 em 3 horas.
+ */
+const REVISITA_ANTES_DE_POSTAR_MS = 40 * 60_000;
 const REVISITA_MS = 3 * 60 * 60_000;
+const ANTES_DE_POSTAR = ["COMPRADO", "GERANDO", "ETIQUETA"];
+
+/**
+ * Quem está na hora de ser consultado de novo (pura, para o teste prender):
+ * nunca consultado, antes de postar há 40 min, ou qualquer um há 3 h.
+ */
+export function ondeRevisitar(agora: Date) {
+  return {
+    OR: [
+      { trackedAt: null },
+      {
+        meStatus: { in: ANTES_DE_POSTAR },
+        trackedAt: { lt: new Date(agora.getTime() - REVISITA_ANTES_DE_POSTAR_MS) },
+      },
+      { trackedAt: { lt: new Date(agora.getTime() - REVISITA_MS) } },
+    ],
+  };
+}
+
+/**
+ * Junta os envios da MESMA loja em chamadas de até `tamanho` (cada loja tem a
+ * sua conta no Melhor Envio — envio de duas lojas nunca vai na mesma chamada,
+ * RN-013), mantendo a ordem da fila.
+ */
+export function chamadasPorLoja<T extends { order: { companyId: string } }>(
+  envios: T[],
+  tamanho: number = POR_CHAMADA
+): { companyId: string; envios: T[] }[] {
+  const abertas = new Map<string, { companyId: string; envios: T[] }>();
+  const chamadas: { companyId: string; envios: T[] }[] = [];
+  for (const e of envios) {
+    const companyId = e.order.companyId;
+    let c = abertas.get(companyId);
+    if (!c || c.envios.length >= tamanho) {
+      c = { companyId, envios: [] };
+      abertas.set(companyId, c);
+      chamadas.push(c);
+    }
+    c.envios.push(e);
+  }
+  return chamadas;
+}
 /** Etiqueta comprada e nunca postada vira peso morto: sai da fila. */
 const DESISTE_SEM_POSTAR_MS = 30 * 24 * 60 * 60_000;
 /** Postado que nunca chega (extravio): a fila também aposenta. */
@@ -459,12 +517,7 @@ export async function atualizarRastreiosSeDevido(): Promise<void> {
           },
         },
         AND: [
-          {
-            OR: [
-              { trackedAt: null },
-              { trackedAt: { lt: new Date(agora.getTime() - REVISITA_MS) } },
-            ],
-          },
+          ondeRevisitar(agora),
           {
             OR: [
               // em trânsito, mas SEM peso morto: etiqueta comprada e nunca
@@ -521,20 +574,36 @@ export async function atualizarRastreiosSeDevido(): Promise<void> {
       },
     });
 
-    // EM LOTES PARALELOS: em série, 40 consultas externas estouravam o tempo
-    // da função e a rodada morria no meio com a trava já queimada por 20 min
-    for (let i = 0; i < envios.length; i += LOTE) {
+    // UMA CHAMADA POR LOJA × 20 ENVIOS, algumas chamadas juntas, com relógio:
+    // o que não coube fica sem marca e vai na frente na próxima rodada
+    const semTempo = () => Date.now() - agora.getTime() > MS_ORCAMENTO_DA_RODADA;
+    const chamadas = chamadasPorLoja(envios);
+    for (let i = 0; i < chamadas.length; i += LOTE) {
+      if (semTempo()) break;
       await Promise.allSettled(
-        envios.slice(i, i + LOTE).map(async (e) => {
-          const t = await meTracking(e.order.companyId, e.meOrderId!).catch(() => null);
-          if (!t) {
-            // não respondeu: marca a tentativa para não travar a fila num envio só
-            await db.shipping
-              .update({ where: { id: e.id }, data: { trackedAt: agora } })
-              .catch(() => {});
-            return;
+        chamadas.slice(i, i + LOTE).map(async ({ companyId, envios: daLoja }) => {
+          const mapa = await meTrackingLote(
+            companyId,
+            daLoja.map((e) => e.meOrderId!)
+          ).catch(() => null);
+          for (const e of daLoja) {
+            let t: Awaited<ReturnType<typeof meTracking>>;
+            if (mapa) t = mapa.get(e.meOrderId!) ?? null;
+            else {
+              // a chamada em lista falhou inteira: pergunta um a um, como
+              // sempre foi (um id recusado não pode calar os outros 19)
+              if (semTempo()) return;
+              t = await meTracking(companyId, e.meOrderId!).catch(() => null);
+            }
+            if (!t) {
+              // não respondeu: marca a tentativa para não travar a fila num envio só
+              await db.shipping
+                .update({ where: { id: e.id }, data: { trackedAt: agora } })
+                .catch(() => {});
+              continue;
+            }
+            await aplicarRastreio({ companyId, envio: e, tracking: t });
           }
-          await aplicarRastreio({ companyId: e.order.companyId, envio: e, tracking: t });
         })
       );
     }
